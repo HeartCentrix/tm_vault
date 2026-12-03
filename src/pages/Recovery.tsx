@@ -6767,6 +6767,11 @@ export default function Recovery() {
   const resourceSentinelRef = useRef<HTMLDivElement>(null);
   const deepLinkResourceIdRef = useRef(searchParams.get('resourceId'));
   const autoSelectedRef = useRef(false);
+  const resourcesReqRef = useRef(resourcesReq); // latest request, for the deep-link stale guard
+  const loadMoreClickedRef = useRef(false);
+  // Deep-linked resource fetched by id (outside page 1): listed first so it
+  // isn't sorted off screen. Cleared when page 1 is reloaded.
+  const [pinnedResourceId, setPinnedResourceId] = useState<string | null>(null);
   const [resourceSearch, setResourceSearch] = useState('');
   const [kindFilter, setKindFilter] = useState('');
   const [showKindFilter, setShowKindFilter] = useState(false);
@@ -7025,15 +7030,19 @@ export default function Recovery() {
 
   // Load resources with backups: page 1 replaces the list, later pages
   // append (deduped). The cleanup flag drops stale / out-of-order replies
-  // (a newer query or page superseded this request). Errors keep the rows.
+  // (a newer query or page superseded this request). A failed later page
+  // keeps the rows; a failed page 1 clears them (they belong to the old query).
   useEffect(() => {
     if (!tenantId) return;
     let stale = false;
     const req = resourcesReq;
+    resourcesReqRef.current = req;
+    if (req.page === 1 && resourceListRef.current) resourceListRef.current.scrollTop = 0;
     SnapshotService.listResourcesWithBackups(tenantId, req.page, 100, { q: req.q })
       .then((data) => {
         if (stale) return;
         const items = data.items || [];
+        if (req.page === 1) setPinnedResourceId(null);
         setResources(prev => {
           if (req.page === 1) return items;
           const seen = new Set(prev.map(r => r.id));
@@ -7055,14 +7064,19 @@ export default function Recovery() {
           .then((one) => {
             const r = one.items?.[0];
             if (!r) return;
-            setResources(prev => (prev.some(p => p.id === r.id) ? prev : [r, ...prev]));
             setSelectedResource(prev => prev ?? r);
+            // Stale guard: only list it if the rows still belong to this query.
+            if (resourcesReqRef.current.q !== req.q) return;
+            setResources(prev => (prev.some(p => p.id === r.id) ? prev : [r, ...prev]));
+            setPinnedResourceId(r.id);
           })
           .catch(console.error);
       })
       .catch((err) => {
         console.error(err);
-        if (!stale) setResourcesError(true);
+        if (stale) return;
+        setResourcesError(true);
+        if (req.page === 1) { setResources([]); setResourcesNextPage(null); }
       })
       .finally(() => {
         if (!stale) setResourcesDone(req);
@@ -7072,19 +7086,30 @@ export default function Recovery() {
 
   // Infinite scroll: load the next page when the sentinel at the end of the
   // list scrolls into view. Off while fetching or after an error (the
-  // footer's Retry / Load more buttons take over).
-  // ponytail: kind filter is client-side over loaded rows, so a rare kind
-  // walks pages until it fills the view; add a server kind param if that hurts.
+  // footer's Retry / Load more buttons take over). Also off while a kind
+  // filter is set: it is client-side over loaded rows, so a rare kind keeps
+  // the sentinel in view and would walk every (OFFSET) page.
+  // ponytail: Load more only under a kind filter; add a server kind param if that hurts.
   useEffect(() => {
     const root = resourceListRef.current;
     const el = resourceSentinelRef.current;
-    if (!root || !el || resourcesNextPage === null || resourcesFetching || resourcesError) return;
+    if (!root || !el || resourcesNextPage === null || resourcesFetching || resourcesError || kindFilter) return;
     const io = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) setResourcesReq({ page: resourcesNextPage, q: resourcesQuery });
     }, { root, rootMargin: '200px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [resourcesNextPage, resourcesFetching, resourcesError, resourcesQuery]);
+  }, [resourcesNextPage, resourcesFetching, resourcesError, resourcesQuery, kindFilter]);
+
+  // Load more was the last page, so its button is gone: keep keyboard focus
+  // in the list (last row) instead of letting it drop to <body>.
+  useEffect(() => {
+    if (resourcesFetching || !loadMoreClickedRef.current) return;
+    loadMoreClickedRef.current = false;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const rows = resourceListRef.current?.querySelectorAll<HTMLElement>('.resource-list-item');
+    rows?.[rows.length - 1]?.focus();
+  }, [resourcesFetching]);
 
   // Per-content-tab snapshot resolver. The backend returns the latest
   // COMPLETED snapshot per tab (mail / onedrive / contacts / calendar /
@@ -8492,6 +8517,9 @@ export default function Recovery() {
   // Text search is server-side (resourcesReq.q); only the kind filter
   // runs on the loaded rows.
   const filteredResources = resources.filter(r => !kindFilter || r.kind === kindFilter);
+  // Footer state for pages after the first (page-1 status sits in the sticky banner).
+  const moreFetching = resourcesFetching && resourcesReq.page > 1;
+  const moreError = !resourcesFetching && resourcesError && resourcesReq.page > 1;
 
   // Loading state
   if (resourcesLoading) {
@@ -9671,13 +9699,30 @@ export default function Recovery() {
               </div>
             </div>
           </div>
-          <div className="resource-list" ref={resourceListRef} aria-busy={resourcesFetching}>
-            {resourcesFetching && resourcesReq.page === 1 && (
-              <div className="item-list-loading-more item-list-loading-more--sticky" role="status">
-                <div className="spinner-sm" />
-                <span>{resourcesReq.q ? 'Searching…' : 'Loading…'}</span>
-              </div>
-            )}
+          {/* No aria-busy here: it would mute the live regions inside. */}
+          <div className="resource-list" ref={resourceListRef}>
+            {/* Page-1 status (searching / failed), pinned to the top. The
+                live region stays mounted so its text changes are announced. */}
+            <div
+              role="status"
+              className={resourcesReq.page === 1 && (resourcesFetching || resourcesError)
+                ? 'item-list-loading-more item-list-loading-more--sticky' : undefined}
+            >
+              {resourcesReq.page === 1 && (resourcesFetching ? (
+                <>
+                  <div className="spinner-sm" />
+                  <span>{resourcesReq.q ? 'Searching…' : 'Loading…'}</span>
+                </>
+              ) : resourcesError && (
+                <>
+                  <span>Couldn't load resources.</span>
+                  <button type="button" className="kind-filter-btn" style={{ display: 'inline-flex' }}
+                    onClick={() => setResourcesReq(r => ({ ...r }))}>
+                    Retry
+                  </button>
+                </>
+              ))}
+            </div>
             {(() => {
               // Group by identity (email preferred, fallback to name). Kind filter
               // has already been applied upstream, so identities with no matching
@@ -9692,8 +9737,10 @@ export default function Recovery() {
                 byIdentity.set(k, list);
               }
               // Stable order: by primary (first) resource's display name.
+              // The deep-linked (pinned) resource's group goes first.
+              const unpinned = (g: typeof filteredResources) => (g.some(r => r.id === pinnedResourceId) ? 0 : 1);
               const identityGroups = Array.from(byIdentity.entries()).sort(
-                (a, b) => (a[1][0].name || '').localeCompare(b[1][0].name || ''),
+                (a, b) => unpinned(a[1]) - unpinned(b[1]) || (a[1][0].name || '').localeCompare(b[1][0].name || ''),
               );
 
               const toggle = (k: string) => setExpandedIdentities(prev => {
@@ -9884,27 +9931,22 @@ export default function Recovery() {
             {/* Footer + infinite-scroll sentinel. Polite live region so
                 "Loading more" / errors are announced; the buttons are the
                 keyboard / no-IntersectionObserver fallback. */}
+            {/* One button for Load more / Loading more / Retry, so keyboard
+                focus stays on it while the page loads. */}
             <div ref={resourceSentinelRef} aria-live="polite">
-              {resourcesFetching ? (
-                resourcesReq.page > 1 && (
-                  <div className="item-list-loading-more">
-                    <div className="spinner-sm" />
-                    <span>Loading more…</span>
-                  </div>
-                )
-              ) : resourcesError ? (
-                <div className="item-list-end">
-                  <p style={{ margin: '0 0 8px' }}>Couldn't load resources.</p>
+              {(moreFetching || moreError || (!resourcesFetching && !resourcesError && resourcesNextPage !== null)) && (
+                <div className="item-list-loading-more">
+                  {moreFetching && <div className="spinner-sm" />}
+                  {moreError && <span>Couldn't load more resources.</span>}
                   <button type="button" className="kind-filter-btn" style={{ display: 'inline-flex' }}
-                    onClick={() => setResourcesReq(r => ({ ...r }))}>
-                    Retry
-                  </button>
-                </div>
-              ) : resourcesNextPage !== null && (
-                <div className="item-list-end">
-                  <button type="button" className="kind-filter-btn" style={{ display: 'inline-flex' }}
-                    onClick={() => setResourcesReq({ page: resourcesNextPage, q: resourcesQuery })}>
-                    Load more
+                    aria-disabled={moreFetching}
+                    onClick={() => {
+                      if (moreFetching) return;
+                      loadMoreClickedRef.current = true;
+                      setResourcesReq(r => (moreError || resourcesNextPage === null
+                        ? { ...r } : { page: resourcesNextPage, q: resourcesQuery }));
+                    }}>
+                    {moreFetching ? 'Loading more…' : moreError ? 'Retry' : 'Load more'}
                   </button>
                 </div>
               )}
