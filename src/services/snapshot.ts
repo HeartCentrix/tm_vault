@@ -139,11 +139,10 @@ export interface ResourceWithBackups {
   storage_bytes: number;
   last_backup_at?: string;
   last_backup_status?: string;
-  snapshot_count: number;
-  total_items: number;
 }
 
 export interface ResourceWithBackupsListResponse {
+  /** Rows in this page — not a tenant-wide total. */
   item_number: number;
   page_number: number;
   next_page_token: string | null;
@@ -524,10 +523,18 @@ export const SnapshotService = {
 
   /**
    * List all resources for a tenant that have at least one completed snapshot.
+   * `q` matches name/email server-side; `resourceId` returns just that resource
+   * (a Tier-2 child id returns its parent). next_page_token is the next page
+   * number, or null at the end.
    */
-  async listResourcesWithBackups(tenantId: string, page = 1, size = 50): Promise<ResourceWithBackupsListResponse> {
-    const url = API.RECOVERY.RESOURCES_WITH_BACKUPS;
-    const res = await fetch(`${url}?tenantId=${tenantId}&page=${page}&size=${size}`, {
+  async listResourcesWithBackups(
+    tenantId: string, page = 1, size = 50,
+    opts: { q?: string; resourceId?: string } = {},
+  ): Promise<ResourceWithBackupsListResponse> {
+    const params = new URLSearchParams({ tenantId, page: String(page), size: String(size) });
+    if (opts.q) params.set('q', opts.q);
+    if (opts.resourceId) params.set('resourceId', opts.resourceId);
+    const res = await fetch(`${API.RECOVERY.RESOURCES_WITH_BACKUPS}?${params}`, {
       headers: getAuthHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch resources with backups');

@@ -6752,8 +6752,21 @@ export default function Recovery() {
   });
 
   // Resource selection
+  // Resource list is paged + searched server-side (TM has ~37k resources).
+  // resourcesReq = the page/query we want; resourcesDone = the last request
+  // that settled. They differ while a fetch is in flight.
   const [resources, setResources] = useState<ResourceWithBackups[]>([]);
-  const [resourcesLoading, setResourcesLoading] = useState(true);
+  const [resourcesReq, setResourcesReq] = useState({ page: 1, q: '' });
+  const [resourcesDone, setResourcesDone] = useState<typeof resourcesReq | null>(null);
+  const [resourcesQuery, setResourcesQuery] = useState(''); // query the shown rows belong to
+  const [resourcesNextPage, setResourcesNextPage] = useState<number | null>(null);
+  const [resourcesError, setResourcesError] = useState(false);
+  const resourcesLoading = resourcesDone === null; // first page not settled yet
+  const resourcesFetching = resourcesDone !== resourcesReq;
+  const resourceListRef = useRef<HTMLDivElement>(null);
+  const resourceSentinelRef = useRef<HTMLDivElement>(null);
+  const deepLinkResourceIdRef = useRef(searchParams.get('resourceId'));
+  const autoSelectedRef = useRef(false);
   const [resourceSearch, setResourceSearch] = useState('');
   const [kindFilter, setKindFilter] = useState('');
   const [showKindFilter, setShowKindFilter] = useState(false);
@@ -7003,25 +7016,75 @@ export default function Recovery() {
   // Toolbar
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Load resources with backups
+  // Search box -> server query, debounced; a new query restarts at page 1.
+  useEffect(() => {
+    const q = resourceSearch.trim();
+    const t = setTimeout(() => setResourcesReq(r => (r.q === q ? r : { page: 1, q })), 300);
+    return () => clearTimeout(t);
+  }, [resourceSearch]);
+
+  // Load resources with backups: page 1 replaces the list, later pages
+  // append (deduped). The cleanup flag drops stale / out-of-order replies
+  // (a newer query or page superseded this request). Errors keep the rows.
   useEffect(() => {
     if (!tenantId) return;
-    setResourcesLoading(true);
-    SnapshotService.listResourcesWithBackups(tenantId, 1, 200)
+    let stale = false;
+    const req = resourcesReq;
+    SnapshotService.listResourcesWithBackups(tenantId, req.page, 100, { q: req.q })
       .then((data) => {
-        setResources(data.items || []);
-        // Auto-select resource from URL param or first available
-        const resourceId = searchParams.get('resourceId');
-        if (resourceId) {
-          const found = data.items.find(r => r.id === resourceId);
-          if (found) setSelectedResource(found);
-        } else if (data.items.length > 0) {
-          setSelectedResource(data.items[0]);
-        }
+        if (stale) return;
+        const items = data.items || [];
+        setResources(prev => {
+          if (req.page === 1) return items;
+          const seen = new Set(prev.map(r => r.id));
+          return [...prev, ...items.filter(r => !seen.has(r.id))];
+        });
+        setResourcesQuery(req.q);
+        setResourcesNextPage(data.next_page_token ? Number(data.next_page_token) : null);
+        setResourcesError(false);
+        // Auto-select once (not on every page / search): the ?resourceId=
+        // deep link, else the first resource.
+        if (autoSelectedRef.current) return;
+        autoSelectedRef.current = true;
+        const wanted = deepLinkResourceIdRef.current;
+        const found = wanted ? items.find(r => r.id === wanted) : items[0];
+        if (found) { setSelectedResource(found); return; }
+        if (!wanted) return;
+        // Deep link outside the loaded page: fetch it and show it in the list.
+        SnapshotService.listResourcesWithBackups(tenantId, 1, 1, { resourceId: wanted })
+          .then((one) => {
+            const r = one.items?.[0];
+            if (!r) return;
+            setResources(prev => (prev.some(p => p.id === r.id) ? prev : [r, ...prev]));
+            setSelectedResource(prev => prev ?? r);
+          })
+          .catch(console.error);
       })
-      .catch(console.error)
-      .finally(() => setResourcesLoading(false));
-  }, [tenantId]);
+      .catch((err) => {
+        console.error(err);
+        if (!stale) setResourcesError(true);
+      })
+      .finally(() => {
+        if (!stale) setResourcesDone(req);
+      });
+    return () => { stale = true; };
+  }, [tenantId, resourcesReq]);
+
+  // Infinite scroll: load the next page when the sentinel at the end of the
+  // list scrolls into view. Off while fetching or after an error (the
+  // footer's Retry / Load more buttons take over).
+  // ponytail: kind filter is client-side over loaded rows, so a rare kind
+  // walks pages until it fills the view; add a server kind param if that hurts.
+  useEffect(() => {
+    const root = resourceListRef.current;
+    const el = resourceSentinelRef.current;
+    if (!root || !el || resourcesNextPage === null || resourcesFetching || resourcesError) return;
+    const io = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setResourcesReq({ page: resourcesNextPage, q: resourcesQuery });
+    }, { root, rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [resourcesNextPage, resourcesFetching, resourcesError, resourcesQuery]);
 
   // Per-content-tab snapshot resolver. The backend returns the latest
   // COMPLETED snapshot per tab (mail / onedrive / contacts / calendar /
@@ -8426,14 +8489,9 @@ export default function Recovery() {
     setDownloadModalOpen(true);
   };
 
-  // Filter resources by search
-  const filteredResources = resources.filter(r => {
-    const matchSearch = !resourceSearch ||
-        r.name.toLowerCase().includes(resourceSearch.toLowerCase()) ||
-      (r.email && r.email.toLowerCase().includes(resourceSearch.toLowerCase()));
-    const matchKind = !kindFilter || r.kind === kindFilter;
-    return matchSearch && matchKind;
-  });
+  // Text search is server-side (resourcesReq.q); only the kind filter
+  // runs on the loaded rows.
+  const filteredResources = resources.filter(r => !kindFilter || r.kind === kindFilter);
 
   // Loading state
   if (resourcesLoading) {
@@ -8457,8 +8515,9 @@ export default function Recovery() {
     ? selectedRecoveryItems[0].itemType
     : undefined;
 
-  // No resources with backups
-  if (resources.length === 0) {
+  // No resources with backups (an unfiltered load came back empty — not a
+  // search miss or a failed request)
+  if (resources.length === 0 && !resourcesQuery && !resourcesError) {
     return (
       <div className="recovery-page">
         <div className="loading-container">
@@ -9583,6 +9642,7 @@ export default function Recovery() {
             <input
               type="text"
               placeholder="Search resources..."
+              aria-label="Search resources by name or email"
               className="resource-search-input"
               value={resourceSearch}
               onChange={(e) => setResourceSearch(e.target.value)}
@@ -9611,7 +9671,13 @@ export default function Recovery() {
               </div>
             </div>
           </div>
-          <div className="resource-list">
+          <div className="resource-list" ref={resourceListRef} aria-busy={resourcesFetching}>
+            {resourcesFetching && resourcesReq.page === 1 && (
+              <div className="item-list-loading-more item-list-loading-more--sticky" role="status">
+                <div className="spinner-sm" />
+                <span>{resourcesReq.q ? 'Searching…' : 'Loading…'}</span>
+              </div>
+            )}
             {(() => {
               // Group by identity (email preferred, fallback to name). Kind filter
               // has already been applied upstream, so identities with no matching
@@ -9806,11 +9872,43 @@ export default function Recovery() {
                 );
               });
             })()}
-            {filteredResources.length === 0 && (
-              <div className="empty-resource-list">
-                <p>No matching resources</p>
+            {filteredResources.length === 0 && !resourcesFetching && !resourcesError && (
+              <div className="empty-resource-list" role="status">
+                <p>
+                  {resources.length === 0 && resourcesQuery
+                    ? `No resources match "${resourcesQuery}"`
+                    : 'No matching resources'}
+                </p>
               </div>
             )}
+            {/* Footer + infinite-scroll sentinel. Polite live region so
+                "Loading more" / errors are announced; the buttons are the
+                keyboard / no-IntersectionObserver fallback. */}
+            <div ref={resourceSentinelRef} aria-live="polite">
+              {resourcesFetching ? (
+                resourcesReq.page > 1 && (
+                  <div className="item-list-loading-more">
+                    <div className="spinner-sm" />
+                    <span>Loading more…</span>
+                  </div>
+                )
+              ) : resourcesError ? (
+                <div className="item-list-end">
+                  <p style={{ margin: '0 0 8px' }}>Couldn't load resources.</p>
+                  <button type="button" className="kind-filter-btn" style={{ display: 'inline-flex' }}
+                    onClick={() => setResourcesReq(r => ({ ...r }))}>
+                    Retry
+                  </button>
+                </div>
+              ) : resourcesNextPage !== null && (
+                <div className="item-list-end">
+                  <button type="button" className="kind-filter-btn" style={{ display: 'inline-flex' }}
+                    onClick={() => setResourcesReq({ page: resourcesNextPage, q: resourcesQuery })}>
+                    Load more
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
