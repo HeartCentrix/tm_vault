@@ -8181,12 +8181,12 @@ export default function Recovery() {
           folderPath,
           snapshotId: selectedSnapshotId,
           page,
-          size: 2000,
+          size: 1000, // /snapshots/search caps size at 1000 (422 above)
         });
         const content = (resp as any).content || (resp as any).items || [];
         if (!content.length) break;
         for (const it of content) allIds.push(it.id);
-        if (content.length < 2000) break;
+        if (content.length < 1000) break;
         page += 1;
       }
       // If the search endpoint returned 0 (pagination mismatch, case
