@@ -5,6 +5,7 @@ import type { ActivityItem, BatchChildResource, BatchChildren } from '../service
 import { shouldShowRetry } from '../utils/retryEligibility';
 import { statusGlyph, rollupParentStatus } from '../utils/activityGlyphs';
 import { copyWorkProgress } from '../utils/copyWorkProgress';
+import { unavailableAttachmentCount, unavailableAttachmentNote } from '../utils/unavailableAttachments';
 
 interface Props {
   item: ActivityItem;
@@ -152,6 +153,9 @@ export function ActivityRow({
   // user's backup reads "Completed · N skipped (no license)" instead of
   // stalling at "In Progress".
   const skippedNoLicense = warnings?.skipped_no_license || 0;
+  // Finished export whose chats referenced attachments never captured at
+  // backup time: a warning (amber), not a failure; the download still works.
+  const unavailableNote = displayStatus === 'Done' ? unavailableAttachmentNote(unavailableAttachmentCount(item)) : null;
 
   const rowClickProps = canOpen
     ? { onClick: openModal, style: { cursor: 'pointer' as const } }
@@ -203,6 +207,11 @@ export function ActivityRow({
                 title={`${warnings!.partial || 0} partial, ${warnings!.failed || 0} failed`}
               >
                 ⚠ {warnings!.partial || 0} partial · {warnings!.failed || 0} failed
+              </span>
+            )}
+            {unavailableNote && (
+              <span className="activity-row-warning-chip" role="note" title={unavailableNote}>
+                ⚠ {unavailableNote}
               </span>
             )}
             {skippedNoLicense > 0 && (

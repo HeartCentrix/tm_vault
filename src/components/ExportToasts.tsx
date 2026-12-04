@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { exportJobs, type ExportJob } from '../services/exportJobs';
+import { unavailableAttachmentNote } from '../utils/unavailableAttachments';
 import './ExportToasts.css';
 
 function fmtElapsed(ms: number): string {
@@ -21,8 +22,9 @@ function StatusIcon({ status }: { status: ExportJob['status'] }) {
 
 function ToastCard({ job, now }: { job: ExportJob; now: number }) {
   const running = job.status === 'running';
+  const note = job.status === 'ready' ? unavailableAttachmentNote(job.unavailable ?? 0) : null;
   return (
-    <div className={`export-toast export-toast--${job.status}`}>
+    <div className={`export-toast export-toast--${job.status}${note ? ' export-toast--warning' : ''}`}>
       <div className="export-toast__icon" aria-hidden="true">
         <StatusIcon status={job.status} />
       </div>
@@ -30,7 +32,7 @@ function ToastCard({ job, now }: { job: ExportJob; now: number }) {
         <div className="export-toast__title">{job.label}</div>
         <div className="export-toast__sub">
           {running && `Preparing export… ${fmtElapsed(now - job.startedAt)} — runs in the background`}
-          {job.status === 'ready' && 'Downloaded'}
+          {job.status === 'ready' && (note ? `Downloaded · ${note}` : 'Downloaded')}
           {job.status === 'failed' && (job.error || 'Export failed')}
         </div>
       </div>

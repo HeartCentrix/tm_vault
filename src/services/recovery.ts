@@ -274,7 +274,7 @@ export const RecoveryService = {
 
   subscribeChatExportStatus(jobId: string, cb: {
     onProgress: (p: any) => void;
-    onComplete: (c: { url: string; sizeBytes: number; sha256: string }) => void;
+    onComplete: (c: { url: string; sizeBytes: number; sha256: string; unavailableAttachmentCount?: number }) => void;
     onError:    (e: any) => void;
   }): () => void {
     const url = API.EXPORT.CHAT.STATUS(jobId);
