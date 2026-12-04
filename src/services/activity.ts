@@ -50,6 +50,8 @@ export interface ActivityItem {
   bytesExpected?: number | null;
   copy_work?: CopyWorkSummary | null;
   provider_work?: ProviderWorkSummary | null;
+  /** EXPORT rows: chat attachments not captured at backup time (absent = 0). */
+  unavailable_attachment_count?: number;
 }
 
 export interface BatchChildResource {

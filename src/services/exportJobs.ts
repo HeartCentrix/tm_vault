@@ -11,6 +11,7 @@
 // Caveat: closing the browser TAB stops the JS, so the auto-download can't fire
 // then — the job still finishes server-side and is re-downloadable from Activity.
 import { API } from '../config/api';
+import { unavailableAttachmentCount } from '../utils/unavailableAttachments';
 
 export type ExportJobStatus = 'running' | 'ready' | 'failed';
 
@@ -20,6 +21,8 @@ export interface ExportJob {
   status: ExportJobStatus;
   startedAt: number;
   error?: string;
+  /** Chat attachments not captured at backup time; > 0 → warning toast. */
+  unavailable?: number;
 }
 
 type Listener = () => void;
@@ -83,8 +86,7 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
         const cd = dl.headers.get('Content-Disposition') || '';
         const m = cd.match(/filename="?([^"]+)"?/i);
         browserDownload(blob, m ? m[1] : fallbackName);
-        set(jobId, { status: 'ready' });
-        setTimeout(() => remove(jobId), 8000); // clear the "downloaded" toast
+        exportJobs.markReady(jobId, unavailableAttachmentCount(job));
       } catch {
         set(jobId, { status: 'failed', error: 'Download failed — try again from Activity.' });
       }
@@ -116,9 +118,10 @@ export const exportJobs = {
     if (opts?.stop) stoppers.set(jobId, opts.stop);
     emit();
   },
-  markReady(id: string) {
-    set(id, { status: 'ready' });
-    setTimeout(() => remove(id), 8000);
+  markReady(id: string, unavailable = 0) {
+    set(id, { status: 'ready', unavailable });
+    // Clear the "downloaded" toast; a warning stays until the user dismisses it.
+    if (!unavailable) setTimeout(() => remove(id), 8000);
   },
   markFailed(id: string, error: string) {
     set(id, { status: 'failed', error });

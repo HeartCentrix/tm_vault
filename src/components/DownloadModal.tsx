@@ -7,6 +7,7 @@ import { exportJobs } from '../services/exportJobs';
 import type { ContentTab } from '../services/snapshot';
 import { SnapshotService } from '../services/snapshot';
 import { chatExportSelection } from '../utils/chatSelection';
+import { unavailableAttachmentCount } from '../utils/unavailableAttachments';
 import {
   EXPORT_FORMATS,
   DEFAULT_FORMAT,
@@ -384,7 +385,7 @@ export function DownloadModal({
               a.click();
               document.body.removeChild(a);
             } finally {
-              exportJobs.markReady(jobId);
+              exportJobs.markReady(jobId, unavailableAttachmentCount(c));
             }
           },
           onError: (e) => exportJobs.markFailed(jobId, e?.code ?? 'Export failed'),

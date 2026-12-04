@@ -92,3 +92,19 @@ describe('Activity provider progress', () => {
     expect(render({ ...item, provider_work: { state: 'COMPLETE' } })).toBe(render(item));
   });
 });
+
+describe('Activity unavailable attachments', () => {
+  const exportRow: ActivityItem = { ...item, operation: 'EXPORT', details: 'Completed' };
+
+  it('shows a warning note on a finished export with uncaptured attachments', () => {
+    const html = render({ ...exportRow, unavailable_attachment_count: 3 });
+    expect(html).toContain('Exported with 3 unavailable attachments: not captured at backup time');
+    expect(html).toContain('activity-row-warning-chip');
+    expect(html).toContain('data-status="Done"');
+  });
+
+  it('shows nothing extra when the count is absent or zero', () => {
+    expect(render({ ...exportRow, unavailable_attachment_count: 0 })).toBe(render(exportRow));
+    expect(render(exportRow)).not.toContain('unavailable attachment');
+  });
+});
