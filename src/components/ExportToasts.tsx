@@ -20,10 +20,11 @@ function StatusIcon({ status }: { status: ExportJob['status'] }) {
   );
 }
 
-function ToastCard({ job, now }: { job: ExportJob; now: number }) {
+export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
   const running = job.status === 'running';
   const note = job.status !== 'ready' ? null
-    : [job.partial ? 'some items could not be exported (see Activity)' : null, unavailableAttachmentNote(job.unavailable ?? 0)]
+    : [job.partial ? (job.reason ? `Some items could not be exported: ${job.reason}` : 'some items could not be exported (see Activity)') : null,
+       unavailableAttachmentNote(job.unavailable ?? 0)]
         .filter(Boolean).join(' · ') || null;
   return (
     <div className={`export-toast export-toast--${job.status}${note ? ' export-toast--warning' : ''}`}>

@@ -25,6 +25,8 @@ export interface ExportJob {
   unavailable?: number;
   /** Job ended PARTIAL: the file was produced but some selected items could not be exported. */
   partial?: boolean;
+  /** Why it ended PARTIAL: the job's outcome.summary from GET /jobs/{id}. */
+  reason?: string;
 }
 
 type Listener = () => void;
@@ -89,7 +91,7 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
         const cd = dl.headers.get('Content-Disposition') || '';
         const m = cd.match(/filename="?([^"]+)"?/i);
         browserDownload(blob, m ? m[1] : fallbackName);
-        exportJobs.markReady(jobId, unavailableAttachmentCount(job), job.status === 'PARTIAL');
+        exportJobs.markReady(jobId, unavailableAttachmentCount(job), job.status === 'PARTIAL', job.outcome?.summary ?? undefined);
       } catch {
         set(jobId, { status: 'failed', error: 'Download failed — try again from Activity.' });
       }
@@ -121,8 +123,8 @@ export const exportJobs = {
     if (opts?.stop) stoppers.set(jobId, opts.stop);
     emit();
   },
-  markReady(id: string, unavailable = 0, partial = false) {
-    set(id, { status: 'ready', unavailable, partial });
+  markReady(id: string, unavailable = 0, partial = false, reason?: string) {
+    set(id, { status: 'ready', unavailable, partial, reason });
     // Clear the "downloaded" toast; a warning stays until the user dismisses it.
     if (!unavailable && !partial) setTimeout(() => remove(id), 8000);
   },

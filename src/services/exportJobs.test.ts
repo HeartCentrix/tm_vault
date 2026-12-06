@@ -10,7 +10,7 @@ describe('exportJobs poll', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       urls.push(url);
       if (url.includes('/download')) return new Response(new Blob(['zip']), { headers: { 'Content-Disposition': 'attachment; filename="x.zip"' } });
-      return new Response(JSON.stringify({ id: 'j1', status: 'PARTIAL' }));
+      return new Response(JSON.stringify({ id: 'j1', status: 'PARTIAL', outcome: { summary: '1 of 6 items failed' } }));
     }));
     const click = vi.fn();
     vi.stubGlobal('document', { createElement: () => ({ click }), body: { appendChild() {}, removeChild() {} } });
@@ -21,5 +21,7 @@ describe('exportJobs poll', () => {
     expect(click).toHaveBeenCalled();
     expect(urls.some((u) => u.includes('/download'))).toBe(true);
     expect(exportJobs.getSnapshot().find((j) => j.id === 'j1')?.partial).toBe(true);
+    // The server's reason (GET /jobs/{id} outcome.summary) rides along for the toast.
+    expect(exportJobs.getSnapshot().find((j) => j.id === 'j1')?.reason).toBe('1 of 6 items failed');
   });
 });
