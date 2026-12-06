@@ -23,6 +23,8 @@ export interface ExportJob {
   error?: string;
   /** Chat attachments not captured at backup time; > 0 → warning toast. */
   unavailable?: number;
+  /** Job ended PARTIAL: the file was produced but some selected items could not be exported. */
+  partial?: boolean;
 }
 
 type Listener = () => void;
@@ -78,7 +80,8 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
     } catch {
       continue; // transient — keep polling
     }
-    if (job.status === 'COMPLETED') {
+    // PARTIAL: some items failed, the artifact with the rest is still served.
+    if (job.status === 'COMPLETED' || job.status === 'PARTIAL') {
       try {
         const dl = await fetch(API.EXPORT.DOWNLOAD(jobId));
         if (!dl.ok) throw new Error('Download failed');
@@ -86,7 +89,7 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
         const cd = dl.headers.get('Content-Disposition') || '';
         const m = cd.match(/filename="?([^"]+)"?/i);
         browserDownload(blob, m ? m[1] : fallbackName);
-        exportJobs.markReady(jobId, unavailableAttachmentCount(job));
+        exportJobs.markReady(jobId, unavailableAttachmentCount(job), job.status === 'PARTIAL');
       } catch {
         set(jobId, { status: 'failed', error: 'Download failed — try again from Activity.' });
       }
@@ -118,10 +121,10 @@ export const exportJobs = {
     if (opts?.stop) stoppers.set(jobId, opts.stop);
     emit();
   },
-  markReady(id: string, unavailable = 0) {
-    set(id, { status: 'ready', unavailable });
+  markReady(id: string, unavailable = 0, partial = false) {
+    set(id, { status: 'ready', unavailable, partial });
     // Clear the "downloaded" toast; a warning stays until the user dismisses it.
-    if (!unavailable) setTimeout(() => remove(id), 8000);
+    if (!unavailable && !partial) setTimeout(() => remove(id), 8000);
   },
   markFailed(id: string, error: string) {
     set(id, { status: 'failed', error });
