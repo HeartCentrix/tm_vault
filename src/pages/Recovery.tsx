@@ -9556,6 +9556,7 @@ export default function Recovery() {
           const toolbarIsChat =
             activeContentType === 'chats'
             || (isGroupLikeForTb && groupTeamsTab === 'channels');
+          const groupMailTab = isGroupLikeForTb && groupTeamsTab === 'mail';
           return (
             <RecoveryToolbar
               // Tab-scoped, NOT the whole 110-snapshot list —
@@ -9570,7 +9571,10 @@ export default function Recovery() {
               selectedCount={selectionPending.length ? 0 : selectedItems.size}
               downloadError={inlineDownloadError || downloadError}
               downloadDisabled={inlineDownloadRunning || selectionPending.length > 0}
-              recoverDisabled={toolbarIsChat || selectionPending.length > 0}
+              recoverDisabled={toolbarIsChat || groupMailTab || selectionPending.length > 0}
+              // Microsoft refuses app-only creation of group conversation threads (403), so a
+              // restore cannot work; Download still exports them.
+              recoverNote={groupMailTab ? 'Group conversations can be downloaded, not restored' : undefined}
               allowEmptyDownload={allowEmptyDownload}
               allowEmptyRecover={allowEmptyRecover}
               searchValue={showSearch ? searchQuery : undefined}

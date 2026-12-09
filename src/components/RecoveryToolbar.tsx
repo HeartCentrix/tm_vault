@@ -27,6 +27,8 @@ export interface RecoveryToolbarProps {
   /** Disable just the Recover button — useful on content types where
    *  restore isn't supported yet. */
   recoverDisabled?: boolean;
+  /** Short visible reason shown beside a disabled Recover button. */
+  recoverNote?: string;
   /** Disable just the Download button — same reasoning as above. */
   downloadDisabled?: boolean;
   /** When true, Download stays enabled even with zero selected items.
@@ -147,6 +149,7 @@ export default function RecoveryToolbar({
   onRecover,
   selectedCount,
   downloadError,
+  recoverNote,
   recoverDisabled,
   downloadDisabled,
   allowEmptyDownload,
@@ -271,6 +274,9 @@ export default function RecoveryToolbar({
         {downloadError && (
           <span className="recovery-toolbar-error">{downloadError}</span>
         )}
+        {recoverNote && !downloadError && (
+          <span className="recovery-toolbar-note" id="recovery-toolbar-note">{recoverNote}</span>
+        )}
         <button
           type="button"
           className="recovery-toolbar-btn recovery-toolbar-btn-download"
@@ -284,6 +290,7 @@ export default function RecoveryToolbar({
           className="recovery-toolbar-btn recovery-toolbar-btn-recover"
           onClick={onRecover}
           disabled={disableRecover}
+          aria-describedby={recoverNote ? 'recovery-toolbar-note' : undefined}
         >
           {`Recover${selectedCount > 0 ? ` (${selectedCount})` : ''}`}
         </button>

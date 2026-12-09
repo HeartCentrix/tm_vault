@@ -183,6 +183,12 @@
   margin-right: 4px;
 }
 
+.recovery-toolbar-note {
+  color: #475569;
+  font-size: 12px;
+  margin-right: 4px;
+}
+
 .recovery-toolbar-btn {
   padding: 8px 18px;
   border-radius: 6px;
