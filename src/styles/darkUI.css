@@ -3221,6 +3221,15 @@
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-child {
   color: var(--tm-text) !important;
 }
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-tag.is-full {
+  background: #1e3a8a !important;
+  color: #bfdbfe !important;
+}
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-tag.is-incremental {
+  background: var(--tm-border) !important;
+  color: var(--tm-text) !important;
+  border-color: #524b41 !important;
+}
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-reason.is-partial {
   color: #fbbf24 !important;
 }

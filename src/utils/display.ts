@@ -109,3 +109,12 @@ export function cleanDisplayPath(value: string | null | undefined, fallback = 'U
   s = s.replace(/^\/+/, '');
   return s.trim() || fallback;
 }
+
+/**
+ * Recovery folder-tree row name: the last path segment. Items backed up without a
+ * folder_path are grouped under path "" by /snapshots/folders; name that group
+ * instead of rendering an empty row (Online Archive, Adele Vance: blank name, 13 items).
+ */
+export function folderLabel(path: string): string {
+  return path.split('/').filter(Boolean).pop() ?? '(no folder)';
+}

@@ -78,6 +78,10 @@ export interface BatchChildResource {
   licenseHint?: string | null;
   // Why the resource ended PARTIAL or FAILED (snapshot failure reason); set only then.
   reason?: string;
+  // No earlier settled backup of this resource: everything was read (Full). Set only with a snapshot.
+  firstBackup?: boolean;
+  // USER_CHATS: the worker finished listing the user's chats.
+  chatListDone?: boolean;
   children?: BatchChildResource[];
 }
 

@@ -840,6 +840,19 @@
   padding: 8px 0;
 }
 
+/* Mail / contacts / archive trees: deep or long folder names are never cut off —
+   the list grows to its widest row and the panel scrolls sideways (trackpad,
+   shift+wheel, scrollbar). Counts stick to the panel's visible right edge so
+   they stay readable at any scroll position. Chats keep the one-line ellipsis. */
+.folder-list--tree {
+  width: max-content;
+  min-width: 100%;
+}
+.folder-list--tree .folder-count {
+  position: sticky;
+  right: 8px;
+}
+
 .folder-item {
   width: 100%;
   padding: 10px 16px;

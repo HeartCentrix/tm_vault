@@ -7,6 +7,9 @@ import {
 } from '../services/snapshot';
 import { type RecoveryItem } from '../services/recovery';
 import { initialChatSelection } from '../utils/chatSelection';
+import { folderLabel } from '../utils/display';
+import { folderTicks, without } from '../utils/folderTicks';
+import { selectionLabel } from '../utils/selectionLabel';
 import { getResourcesByType } from '../services/resource';
 import { RestoreModal } from '../components/RestoreModal';
 import AzureDbRecoverModal from '../components/AzureDbRecoverModal';
@@ -120,11 +123,6 @@ const SYS_FOLDER_RANK: Record<string, number> = {
   'junk email': 4, junk: 4, spam: 4,
   archive: 5, outbox: 6, 'conversation history': 7, notes: 8,
 };
-
-function folderLeaf(path: string): string {
-  const parts = path.split('/').filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : path;
-}
 
 // A comparable key that (a) keeps children right under their parent — the
 // parent's key is a prefix of the child's, and a prefix sorts first — and
@@ -3032,7 +3030,6 @@ function OneDriveTable({
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={busy}
                   onChange={(e) => { e.stopPropagation(); onFolderCheck(sf.fullPath); }}
                   onClick={e => e.stopPropagation()}
                 />
@@ -6884,6 +6881,8 @@ export default function Recovery() {
   // selected state should not cross-contaminate when the user switches
   // content-type tabs.
   const [genericFolderBusy, setGenericFolderBusy] = useState<Set<string>>(new Set());
+  // Tokens for the folder id-walks above (generic / archive / OneDrive): the latest click wins.
+  const folderTicksRef = useRef(folderTicks());
   const [genericFolderSelected, setGenericFolderSelected] = useState<Set<string>>(new Set());
 
   // Items the user explicitly UN-ticked while a folder checkbox was
@@ -6928,6 +6927,7 @@ export default function Recovery() {
       setArchiveFolder(null);
       setArchiveFolderChecked(new Set());
       setArchiveFolderBusy(new Set());
+      folderTicksRef.current.reset();
     }
     const v = searchParams.get('view');
     const nextView = v === 'recent' ? 'recent' : 'my-drive';
@@ -7683,6 +7683,14 @@ export default function Recovery() {
       .map(path => ({ path, count: counts.get(path) ?? 0 }));
   }, [archiveFolders]);
 
+  // Folder ticks still resolving their ids. Until they settle, selectedItems.size is a
+  // running partial count: the counter says "Selecting N items…" and actions wait.
+  const selectionPending = [
+    ...[...genericFolderBusy].map(p => ({ count: folders.find(f => f.path === p)?.count })),
+    ...[...archiveFolderBusy].map(p => ({ count: archiveTree.find(f => f.path === p)?.count })),
+    ...[...oneDriveFolderBusy].map(() => ({})),
+  ];
+
   // Append next page when itemPage advances (driven by the scroll handler
   // below). Separate effect so the fresh-load above doesn't re-run on every
   // scroll-triggered page bump. For the chats tab we PREPEND instead (older
@@ -7795,6 +7803,7 @@ export default function Recovery() {
     setGenericFolderSelected(new Set());
     setGenericFolderBusy(new Set());
     setFolderExcludedIds(new Set());
+    folderTicksRef.current.reset();
   }, [selectedSnapshotId, activeContentType, searchParams.get('tab'), selectedFolder, selectedChatId]);
 
   // Left-panel grouping is uniform across mail / onedrive / contacts /
@@ -8046,6 +8055,7 @@ export default function Recovery() {
 
   const toggleSelectItem = (itemId: string) => {
     if (activeContentType === 'chats') setThreadChatId(null);
+    folderTicksRef.current.touch(itemId); // a folder still loading must not undo this click
     const deselecting = selectedItems.has(itemId);
     setSelectedItems(prev => {
       const next = new Set(prev);
@@ -8077,20 +8087,14 @@ export default function Recovery() {
   // otherwise we add them. Busy-state prevents overlapping fetches.
   const handleOneDriveFolderCheck = useCallback(async (folderPath: string) => {
     if (!selectedSnapshotId) return;
-    if (oneDriveFolderBusy.has(folderPath)) return;
+    const key = `o:${folderPath}`;
     const alreadySelected = oneDriveFolderSelected.has(folderPath);
-    // Flip the visible checkbox state immediately so the user gets
-    // feedback; the actual id fetch populates selectedItems below.
     setOneDriveFolderSelected(prev => {
       const next = new Set(prev);
       if (alreadySelected) next.delete(folderPath);
       else next.add(folderPath);
       return next;
     });
-    // Immediately flip every currently-visible file under this folder
-    // (recursive prefix match) so the rows tick instantly — same
-    // rationale as the generic handler. The async fetch below
-    // augments with hidden-page ids.
     const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
     const visibleIds = recoveryItems
       .filter(it => {
@@ -8098,57 +8102,36 @@ export default function Recovery() {
         return fp === folderPath || fp.startsWith(prefix);
       })
       .map(it => it.id);
-    if (visibleIds.length > 0) {
-      setSelectedItems(prev => {
-        const next = new Set(prev);
-        if (alreadySelected) {
-          for (const id of visibleIds) next.delete(id);
-        } else {
-          for (const id of visibleIds) next.add(id);
-        }
-        return next;
-      });
+    if (alreadySelected) {
+      // Untick is instant: drop any walk in flight, remove what the tick added.
+      const ids = [...folderTicksRef.current.stop(key), ...visibleIds];
+      setOneDriveFolderBusy(prev => without(prev, [folderPath]));
+      setSelectedItems(prev => without(prev, ids));
+      return;
     }
+    // Visible rows tick at once; the walk adds the hidden-page ids.
+    setSelectedItems(prev => new Set([...prev, ...visibleIds]));
+    const token = folderTicksRef.current.start(key);
     setOneDriveFolderBusy(prev => new Set(prev).add(folderPath));
+    let found: string[] | null = null;
     try {
-      const ids = await SnapshotService.getOneDriveIdsByPrefix(selectedSnapshotId, folderPath);
-      if (ids.length === 0) {
-        // Backend returned zero files under this folder — roll back the
-        // checkbox state and surface a hint so the user doesn't sit in
-        // front of "Download" thinking they've selected something.
-        setOneDriveFolderSelected(prev => {
-          const next = new Set(prev);
-          next.delete(folderPath);
-          return next;
-        });
-        setDownloadError(`No files found under ${folderPath}.`);
-        return;
-      }
-      setSelectedItems(prev => {
-        const next = new Set(prev);
-        if (alreadySelected) {
-          for (const id of ids) next.delete(id);
-        } else {
-          for (const id of ids) next.add(id);
-        }
-        return next;
-      });
+      found = await SnapshotService.getOneDriveIdsByPrefix(selectedSnapshotId, folderPath);
     } catch (e) {
       console.error('Folder-select fetch failed:', e);
-      setOneDriveFolderSelected(prev => {
-        const next = new Set(prev);
-        next.delete(folderPath);
-        return next;
-      });
-      setDownloadError('Failed to fetch folder contents.');
-    } finally {
-      setOneDriveFolderBusy(prev => {
-        const next = new Set(prev);
-        next.delete(folderPath);
-        return next;
-      });
     }
-  }, [selectedSnapshotId, oneDriveFolderBusy, oneDriveFolderSelected, recoveryItems]);
+    const ids = folderTicksRef.current.finish(key, token, found ?? []);
+    if (ids === null) return; // unticked / superseded meanwhile
+    setOneDriveFolderBusy(prev => without(prev, [folderPath]));
+    if (!found || found.length === 0) {
+      // Failed, or no files under it: roll back the tick and say why, so the
+      // user is not left in front of "Download" with nothing selected.
+      folderTicksRef.current.stop(key);
+      setOneDriveFolderSelected(prev => without(prev, [folderPath]));
+      setDownloadError(found ? `No files found under ${folderPath}.` : 'Failed to fetch folder contents.');
+      return;
+    }
+    setSelectedItems(prev => new Set([...prev, ...ids]));
+  }, [selectedSnapshotId, oneDriveFolderSelected, recoveryItems]);
 
   // Generic folder check — used by Mail / Contacts / Calendar folder
   // rows. Toggles "every item in this folder" into/out of selectedItems
@@ -8157,7 +8140,7 @@ export default function Recovery() {
   // Chats + OneDrive have their own handlers (different semantics).
   const handleGenericFolderCheck = useCallback(async (folderPath: string) => {
     if (!selectedSnapshotId || !selectedResource) return;
-    if (genericFolderBusy.has(folderPath)) return;
+    const key = `g:${folderPath}`;
     const alreadySelected = genericFolderSelected.has(folderPath);
     setGenericFolderSelected(prev => {
       const next = new Set(prev);
@@ -8165,43 +8148,28 @@ export default function Recovery() {
       else next.add(folderPath);
       return next;
     });
-    // Immediately flip every currently-visible row that matches this
-    // folder. Without this, the email checkboxes only update after
-    // the async searchItems walk below resolves — and that walk can
-    // return zero rows (backend folderPath indexing nuances), so the
-    // user would tick the folder and see no rows respond. Flipping
-    // visible ids up-front gives instant feedback; the walk then
-    // augments selectedItems with hidden-page ids.
     const visibleIds = recoveryItems
       .filter(it => (it.folderPath || '') === folderPath)
       .map(it => it.id);
-    if (visibleIds.length > 0) {
-      setSelectedItems(prev => {
-        const next = new Set(prev);
-        if (alreadySelected) {
-          for (const id of visibleIds) next.delete(id);
-        } else {
-          for (const id of visibleIds) next.add(id);
-        }
-        return next;
-      });
-      // (Re)ticking the folder means "everything in it" — earlier
-      // per-item exclusions under it must not keep subtracting items
-      // from the server-side expansion.
-      if (!alreadySelected) {
-        setFolderExcludedIds(prev => {
-          const next = new Set(prev);
-          for (const id of visibleIds) next.delete(id);
-          return next;
-        });
-      }
+    if (alreadySelected) {
+      // Untick is instant: drop any walk in flight, remove what the tick added.
+      const ids = [...folderTicksRef.current.stop(key), ...visibleIds];
+      setGenericFolderBusy(prev => without(prev, [folderPath]));
+      setSelectedItems(prev => without(prev, ids));
+      return;
     }
+    // Visible rows tick at once; the walk below adds the hidden-page ids.
+    // (Re)ticking the folder means "everything in it" — earlier per-item
+    // exclusions under it must not keep subtracting from the server-side
+    // expansion.
+    setSelectedItems(prev => new Set([...prev, ...visibleIds]));
+    setFolderExcludedIds(prev => without(prev, visibleIds));
+    const token = folderTicksRef.current.start(key);
     setGenericFolderBusy(prev => new Set(prev).add(folderPath));
+    let found: string[] | null = null;
     try {
-      // Walk pages until we've collected every id under this folder.
       const allIds: string[] = [];
-      let page = 1;
-      while (true) {
+      for (let page = 1; ; page++) {
         const resp = await SnapshotService.searchItems(selectedResource.id, {
           folderPath,
           snapshotId: selectedSnapshotId,
@@ -8209,53 +8177,27 @@ export default function Recovery() {
           size: 1000, // /snapshots/search caps size at 1000 (422 above)
         });
         const content = (resp as any).content || (resp as any).items || [];
-        if (!content.length) break;
         for (const it of content) allIds.push(it.id);
         if (content.length < 1000) break;
-        page += 1;
+        if (!folderTicksRef.current.walking(key, token)) break; // unticked: stop paging
       }
-      // If the search endpoint returned 0 (pagination mismatch, case
-      // sensitivity, etc.), keep the folder ticked anyway. folderPaths
-      // is forwarded to the backend resolver which indexes on
-      // folder_path directly and may find rows the search endpoint
-      // didn't expose. Silent-deselect here used to leave the user
-      // staring at an unticked box they had just ticked.
-      if (allIds.length === 0) {
-        return;
-      }
-      setSelectedItems(prev => {
-        const next = new Set(prev);
-        if (alreadySelected) {
-          for (const id of allIds) next.delete(id);
-        } else {
-          for (const id of allIds) next.add(id);
-        }
-        return next;
-      });
-      // Same as the visible-id flip above: a fresh folder tick lifts
-      // any stale exclusions across the whole (paged) expansion.
-      if (!alreadySelected) {
-        setFolderExcludedIds(prev => {
-          const next = new Set(prev);
-          for (const id of allIds) next.delete(id);
-          return next;
-        });
-      }
+      found = allIds;
     } catch (e) {
       console.error('Folder-select fetch failed:', e);
-      setGenericFolderSelected(prev => {
-        const next = new Set(prev);
-        next.delete(folderPath);
-        return next;
-      });
-    } finally {
-      setGenericFolderBusy(prev => {
-        const next = new Set(prev);
-        next.delete(folderPath);
-        return next;
-      });
     }
-  }, [selectedSnapshotId, selectedResource, genericFolderBusy, genericFolderSelected, recoveryItems]);
+    const ids = folderTicksRef.current.finish(key, token, found ?? []);
+    if (ids === null) return; // unticked / superseded meanwhile
+    setGenericFolderBusy(prev => without(prev, [folderPath]));
+    if (!found) {
+      folderTicksRef.current.stop(key);
+      setGenericFolderSelected(prev => without(prev, [folderPath]));
+      return;
+    }
+    // 0 ids (search indexing nuance): keep the folder ticked — folderPaths
+    // is forwarded to the backend resolver, which may find rows search didn't.
+    setSelectedItems(prev => new Set([...prev, ...ids]));
+    setFolderExcludedIds(prev => without(prev, ids));
+  }, [selectedSnapshotId, selectedResource, genericFolderSelected, recoveryItems]);
 
   // Online Archive folder checkbox — the archive twin of
   // handleGenericFolderCheck. Ticking a folder selects EVERY item in it (so
@@ -8266,53 +8208,53 @@ export default function Recovery() {
   const handleArchiveFolderCheck = useCallback(async (folderPath: string) => {
     const archiveSnap = contentSnapshots?.byContent?.archive?.snapshotId;
     if (!archiveSnap) return;
-    if (archiveFolderBusy.has(folderPath)) return;
+    const key = `a:${folderPath}`;
     const alreadySelected = archiveFolderChecked.has(folderPath);
     setArchiveFolderChecked(prev => {
       const next = new Set(prev);
       if (alreadySelected) next.delete(folderPath); else next.add(folderPath);
       return next;
     });
-    // Instant feedback on the currently-visible rows of this folder.
     const visibleIds = recoveryItems
       .filter(it => (it.folderPath || '') === folderPath)
       .map(it => it.id);
-    if (visibleIds.length > 0) {
-      setSelectedItems(prev => {
-        const next = new Set(prev);
-        if (alreadySelected) { for (const id of visibleIds) next.delete(id); }
-        else { for (const id of visibleIds) next.add(id); }
-        return next;
-      });
+    if (alreadySelected) {
+      // Untick is instant: drop any walk in flight, remove what the tick added.
+      const ids = [...folderTicksRef.current.stop(key), ...visibleIds];
+      setArchiveFolderBusy(prev => without(prev, [folderPath]));
+      setSelectedItems(prev => without(prev, ids));
+      return;
     }
+    setSelectedItems(prev => new Set([...prev, ...visibleIds]));
+    const token = folderTicksRef.current.start(key);
     setArchiveFolderBusy(prev => new Set(prev).add(folderPath));
+    let found: string[] | null = null;
     try {
       const allIds: string[] = [];
-      let page = 1;
-      while (true) {
+      for (let page = 1; ; page++) {
         const resp = await SnapshotService.listArchive(
-          archiveSnap, activeContentType as ContentTab, page, 500, '', folderPath,
+          archiveSnap, activeContentType as ContentTab, page, 500, '', folderPath, // 500 = endpoint max
         );
         const content = (resp as any).content || [];
-        if (!content.length) break;
         for (const it of content) allIds.push(it.id);
         if (content.length < 500) break;
-        page += 1;
+        if (!folderTicksRef.current.walking(key, token)) break; // unticked: stop paging
       }
-      if (allIds.length === 0) return;  // keep folder ticked; export scopes via folderPaths
-      setSelectedItems(prev => {
-        const next = new Set(prev);
-        if (alreadySelected) { for (const id of allIds) next.delete(id); }
-        else { for (const id of allIds) next.add(id); }
-        return next;
-      });
+      found = allIds;
     } catch (e) {
       console.error('Archive folder-select fetch failed:', e);
-      setArchiveFolderChecked(prev => { const n = new Set(prev); n.delete(folderPath); return n; });
-    } finally {
-      setArchiveFolderBusy(prev => { const n = new Set(prev); n.delete(folderPath); return n; });
     }
-  }, [contentSnapshots, archiveFolderBusy, archiveFolderChecked, recoveryItems, activeContentType]);
+    const ids = folderTicksRef.current.finish(key, token, found ?? []);
+    if (ids === null) return; // unticked / superseded meanwhile
+    setArchiveFolderBusy(prev => without(prev, [folderPath]));
+    if (!found) {
+      folderTicksRef.current.stop(key);
+      setArchiveFolderChecked(prev => without(prev, [folderPath]));
+      return;
+    }
+    // 0 ids: keep the folder ticked — export scopes via folderPaths.
+    setSelectedItems(prev => new Set([...prev, ...ids]));
+  }, [contentSnapshots, archiveFolderChecked, recoveryItems, activeContentType]);
 
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
@@ -8699,7 +8641,7 @@ export default function Recovery() {
                     Clicking a row filters the items list via the `group`
                     parameter. "All" resets the filter. */}
             <div className="panel-left" ref={folderListRef} onScroll={handleFolderListScroll}>
-              <div className="folder-list">
+              <div className={`folder-list${activeContentType !== 'chats' ? ' folder-list--tree' : ''}`}>
                 {/* "All" aggregates across every folder — useful on mail /
                         onedrive / contacts to see the flat stream. On the
                         chats tab we skip it: each chat is a standalone
@@ -8821,7 +8763,6 @@ export default function Recovery() {
                                     && recoveryItems.every(i => selectedItems.has(i.id))
                                   )
                                 }
-                                disabled={genericFolderBusy.has(folder.path)}
                                 onClick={(e) => e.stopPropagation()}
                                 onChange={() => handleGenericFolderCheck(folder.path)}
                                 title="Select every item in this folder"
@@ -8855,7 +8796,7 @@ export default function Recovery() {
                               {!isChats && (
                                 <span className="folder-glyph"><FolderGlyph path={folder.path} tab={activeContentType} /></span>
                               )}
-                              <span className="folder-name">{isChats ? folder.displayName || folder.path : (folderLeaf(folder.path) || folder.path)}</span>
+                              <span className="folder-name">{isChats ? folder.displayName || folder.path : folderLabel(folder.path)}</span>
                               {folder.count > 0 && <span className="folder-count">{folder.count}</span>}
                             </button>
                           </div>
@@ -8901,7 +8842,6 @@ export default function Recovery() {
                       </button>
                       {archiveTree.map(f => {
                         const depth = f.path.split('/').length - 1;
-                        const leaf = f.path.split('/').pop() || f.path;
                         return (
                           <div
                             key={f.path}
@@ -8917,7 +8857,6 @@ export default function Recovery() {
                               type="checkbox"
                               className="folder-check"
                               checked={archiveFolderChecked.has(f.path)}
-                              disabled={archiveFolderBusy.has(f.path)}
                               onClick={(e) => e.stopPropagation()}
                               onChange={() => handleArchiveFolderCheck(f.path)}
                               title="Select every item in this archive folder"
@@ -8925,14 +8864,14 @@ export default function Recovery() {
                             <button
                               className="folder-name-btn"
                               onClick={() => { setArchiveSelected(true); setArchiveFolder(f.path); }}
-                              title={f.path}
+                              title={f.path || 'Items backed up without a folder'}
                             >
                               <svg className="archive-folder-icon" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" strokeWidth="2" strokeLinecap="round"
                                 strokeLinejoin="round" aria-hidden="true">
                                 <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                               </svg>
-                              <span className="folder-name">{leaf}</span>
+                              <span className="folder-name">{folderLabel(f.path)}</span>
                               {f.count > 0 && <span className="folder-count">{f.count}</span>}
                             </button>
                           </div>
@@ -9039,9 +8978,8 @@ export default function Recovery() {
                     <span className="item-count">
                       {itemsLoading
                         ? 'Loading…'
-                        : selectedItems.size > 0
-                          ? `${selectedItems.size.toLocaleString()} / ${itemCount.toLocaleString()} selected`
-                          : `Showing ${recoveryItems.length.toLocaleString()} of ${itemCount.toLocaleString()}`}
+                        : selectionLabel({ selected: selectedItems.size, total: itemCount, pending: selectionPending })
+                          ?? `Showing ${recoveryItems.length.toLocaleString()} of ${itemCount.toLocaleString()}`}
                     </span>
                     {/* Pagination replaced by infinite scroll — scroll the
                             list past 60% to auto-load the next page. */}
@@ -9627,10 +9565,12 @@ export default function Recovery() {
               onSelectSnapshot={handleSelectVersion}
               onDownload={handleDownload}
               onRecover={handleRecover}
-              selectedCount={selectedItems.size}
+              // Mid folder-tick the size is partial: no count, actions wait (OneDrive
+              // sends item ids only, so acting now would export part of the folder).
+              selectedCount={selectionPending.length ? 0 : selectedItems.size}
               downloadError={inlineDownloadError || downloadError}
-              downloadDisabled={inlineDownloadRunning}
-              recoverDisabled={toolbarIsChat}
+              downloadDisabled={inlineDownloadRunning || selectionPending.length > 0}
+              recoverDisabled={toolbarIsChat || selectionPending.length > 0}
               allowEmptyDownload={allowEmptyDownload}
               allowEmptyRecover={allowEmptyRecover}
               searchValue={showSearch ? searchQuery : undefined}

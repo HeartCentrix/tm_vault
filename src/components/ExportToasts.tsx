@@ -3,6 +3,8 @@ import { exportJobs, type ExportJob } from '../services/exportJobs';
 import { unavailableAttachmentNote } from '../utils/unavailableAttachments';
 import './ExportToasts.css';
 
+const DOWNLOADING = 'Downloading — see your browser’s downloads';
+
 function fmtElapsed(ms: number): string {
   const s = Math.floor(ms / 1000);
   const m = Math.floor(s / 60);
@@ -34,8 +36,11 @@ export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
       <div className="export-toast__body">
         <div className="export-toast__title">{job.label}</div>
         <div className="export-toast__sub">
-          {running && `Preparing export… ${fmtElapsed(now - job.startedAt)} — runs in the background`}
-          {job.status === 'ready' && (note ? `Downloaded · ${note}` : 'Downloaded')}
+          {running && (job.waiting
+            ? `Waiting for a free download slot… ${fmtElapsed(now - job.startedAt)} — starts automatically`
+            : `Preparing export… ${fmtElapsed(now - job.startedAt)} — runs in the background`)}
+          {/* Handed to the browser's downloader (streams to disk), not held by the tab. */}
+          {job.status === 'ready' && (note ? `${DOWNLOADING} · ${note}` : DOWNLOADING)}
           {job.status === 'failed' && (job.error || 'Export failed')}
         </div>
       </div>

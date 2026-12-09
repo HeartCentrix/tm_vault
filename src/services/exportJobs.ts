@@ -1,6 +1,6 @@
 // Background export-job store. Exports (PST / ZIP / EML / MBOX / Entra / Teams
 // chat) are server-side jobs: the API returns a jobId, we poll /jobs/{id} until
-// COMPLETED, then fetch the artifact and trigger a browser download.
+// COMPLETED, then hand the artifact URL to the browser's own downloader.
 //
 // This store lives at module scope — NOT inside a React component — so the poll
 // survives route navigation (the user can move across screens while it runs).
@@ -27,6 +27,8 @@ export interface ExportJob {
   partial?: boolean;
   /** Why it ended PARTIAL: the job's outcome.summary from GET /jobs/{id}. */
   reason?: string;
+  /** Queued on the server for a free download slot (GET /jobs/{id} waiting === 'download_slot'). */
+  waiting?: boolean;
 }
 
 type Listener = () => void;
@@ -59,38 +61,54 @@ function remove(id: string) {
   if (existed) emit();
 }
 
-function browserDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
+// Hand the artifact to the browser: it streams straight to disk (multi-GB PSTs never sit in tab memory).
+// Auth rides on the same HttpOnly cookie as fetch(): the gateway turns it into a Bearer, and a same-tab
+// navigation from the app sends it (as the Recovery item-download links already rely on).
+function browserDownload(url: string, filename: string) {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
+// Poll gap grows with the job's age (~10% of elapsed time, so a long job adds at most ~10% latency), capped.
+const MAX_POLL_MS = 30_000;
+
 async function poll(jobId: string, fallbackName: string, intervalMs: number) {
-  for (let i = 0; i < 600; i++) {
-    await new Promise((r) => setTimeout(r, intervalMs));
+  const started = Date.now();
+  // No wall-clock cap: the server job is the truth; stop only on a terminal status or a missing job.
+  for (;;) {
+    await new Promise((r) => setTimeout(r, Math.min(MAX_POLL_MS, Math.max(intervalMs, (Date.now() - started) / 10))));
     if (!jobs.has(jobId)) return; // cancelled — stop polling
     let job: any;
     try {
       const res = await fetch(`${API.BASE_URL}/jobs/${jobId}`);
+      if (res.status === 404) {
+        set(jobId, { status: 'failed', error: 'This export no longer exists — check Activity.' });
+        return;
+      }
       if (!res.ok) continue;
       job = await res.json();
     } catch {
       continue; // transient — keep polling
     }
+    if (job.status === 'RUNNING' || job.status === 'PENDING' || job.status === 'QUEUED') {
+      const waiting = job.waiting === 'download_slot';
+      if (jobs.get(jobId)?.waiting !== waiting) set(jobId, { waiting });
+    }
     // PARTIAL: some items failed, the artifact with the rest is still served.
     if (job.status === 'COMPLETED' || job.status === 'PARTIAL') {
       try {
+        // Headers only: confirms the server will serve it (an error must not be saved as the file),
+        // and names it; the body is dropped unread and the browser fetches it below.
         const dl = await fetch(API.EXPORT.DOWNLOAD(jobId));
+        void dl.body?.cancel().catch(() => {});
         if (!dl.ok) throw new Error('Download failed');
-        const blob = await dl.blob();
         const cd = dl.headers.get('Content-Disposition') || '';
         const m = cd.match(/filename="?([^"]+)"?/i);
-        browserDownload(blob, m ? m[1] : fallbackName);
+        browserDownload(API.EXPORT.DOWNLOAD(jobId), m ? m[1] : fallbackName);
         exportJobs.markReady(jobId, unavailableAttachmentCount(job), job.status === 'PARTIAL', job.outcome?.summary ?? undefined);
       } catch {
         set(jobId, { status: 'failed', error: 'Download failed — try again from Activity.' });
@@ -103,7 +121,6 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
       return;
     }
   }
-  set(jobId, { status: 'failed', error: 'Export timed out. Try again later.' });
 }
 
 export const exportJobs = {

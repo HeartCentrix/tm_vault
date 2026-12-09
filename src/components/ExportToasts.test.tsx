@@ -9,11 +9,31 @@ const job: ExportJob = { id: 'j1', label: 'Mail export', status: 'ready', starte
 describe('ExportToasts PARTIAL note', () => {
   it('shows the server reason when there is one', () => {
     const html = renderToStaticMarkup(<ToastCard job={{ ...job, reason: '1 of 6 items failed · blob missing' }} now={0} />);
-    expect(html).toContain('Downloaded · Some items could not be exported: 1 of 6 items failed · blob missing');
+    expect(html).toContain('Downloading — see your browser’s downloads · Some items could not be exported: 1 of 6 items failed · blob missing');
   });
 
   it('keeps the generic note without a reason', () => {
     expect(renderToStaticMarkup(<ToastCard job={job} now={0} />))
-      .toContain('Downloaded · some items could not be exported (see Activity)');
+      .toContain('Downloading — see your browser’s downloads · some items could not be exported (see Activity)');
+  });
+});
+
+// The file streams through the browser's own downloader; the tab never holds it, so never claim "Downloaded".
+describe('ExportToasts wording', () => {
+  it('says the server is preparing while the job runs, then points at the browser downloads', () => {
+    expect(renderToStaticMarkup(<ToastCard job={{ ...job, status: 'running', partial: false }} now={65_000} />))
+      .toContain('Preparing export… 1:05');
+    const ready = renderToStaticMarkup(<ToastCard job={{ ...job, partial: false }} now={0} />);
+    expect(ready).toContain('Downloading — see your browser’s downloads');
+    expect(ready).not.toContain('Downloaded');
+  });
+});
+
+// A download queued for a free server slot says so, instead of "Preparing" at a flat 5%.
+describe('ExportToasts waiting for a slot', () => {
+  it('says it is waiting for a free download slot and will start by itself', () => {
+    const html = renderToStaticMarkup(<ToastCard job={{ ...job, status: 'running', partial: false, waiting: true }} now={65_000} />);
+    expect(html).toContain('Waiting for a free download slot… 1:05 — starts automatically');
+    expect(html).not.toContain('Preparing export');
   });
 });

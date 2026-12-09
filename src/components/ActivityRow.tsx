@@ -6,6 +6,7 @@ import { shouldShowRetry } from '../utils/retryEligibility';
 import { statusGlyph, rollupParentStatus } from '../utils/activityGlyphs';
 import { copyWorkProgress } from '../utils/copyWorkProgress';
 import { unavailableAttachmentCount, unavailableAttachmentNote } from '../utils/unavailableAttachments';
+import { backupTag, runTag, countLabel, bytesLabel } from '../utils/activityLabels';
 
 interface Props {
   item: ActivityItem;
@@ -51,6 +52,12 @@ const TYPE_LABEL: Record<string, string> = {
 // the rollup rules are unit-testable.
 
 /** Why a resource ended PARTIAL or FAILED, under its row (TM #35). Text says which, not colour alone. */
+/** Full / Incremental pill; text carries the meaning, colour only groups. */
+function BackupTag({ tag }: { tag: string | null }) {
+  if (!tag) return <span />;
+  return <span className={`mini-tag ${tag.startsWith('Full') ? 'is-full' : 'is-incremental'}`}>{tag}</span>;
+}
+
 function ResourceReason({ resource }: { resource: BatchChildResource }) {
   if (!resource.reason || (resource.status !== 'PARTIAL' && resource.status !== 'FAILED')) return null;
   const failed = resource.status === 'FAILED';
@@ -283,6 +290,12 @@ export function ActivityRow({
                     </span>
                   </>
                 )}
+                {children && runTag(children.resources) && (
+                  <>
+                    <span className="mini-sep">·</span>
+                    <BackupTag tag={runTag(children.resources)} />
+                  </>
+                )}
               </div>
               <div className="mini-subheader">
                 {formatDate(item.start_time)}
@@ -318,10 +331,9 @@ export function ActivityRow({
                               <div className="mini-child">
                                 <span className={`mini-glyph ${cGlyph.cls}`} title={cGlyph.label}>{cGlyph.ch}</span>
                                 <span className="mini-type">{TYPE_LABEL[child.type] || child.type}</span>
+                                <BackupTag tag={backupTag(child)} />
                                 <span className="mini-count" title={child.skippedNoLicense && child.licenseHint ? `No ${child.licenseHint} license` : undefined}>
-                                  {child.skippedNoLicense
-                                    ? 'No license'
-                                    : (child.itemCount != null ? child.itemCount.toLocaleString() : '—')}
+                                  {countLabel(child)}
                                 </span>
                                 <span
                                   className="mini-bytes"
@@ -331,9 +343,7 @@ export function ActivityRow({
                                       : undefined
                                   }
                                 >
-                                  {child.bytesAdded != null && child.bytesAdded > 0
-                                    ? fmtBytes(child.bytesAdded)
-                                    : '—'}
+                                  {bytesLabel(child, fmtBytes)}
                                 </span>
                               </div>
                               <ResourceReason resource={child} />
@@ -345,7 +355,8 @@ export function ActivityRow({
                             <div className="mini-child">
                               <span className="mini-glyph glyph-spacer">&nbsp;</span>
                               <span className="mini-type">{TYPE_LABEL[parent.type] || parent.type}</span>
-                              <span className="mini-count">{parent.itemCount != null ? parent.itemCount.toLocaleString() : '—'}</span>
+                              <BackupTag tag={backupTag(parent)} />
+                              <span className="mini-count">{countLabel(parent)}</span>
                               <span
                                 className="mini-bytes"
                                 title={
@@ -354,9 +365,7 @@ export function ActivityRow({
                                     : undefined
                                 }
                               >
-                                {parent.bytesAdded != null && parent.bytesAdded > 0
-                                  ? fmtBytes(parent.bytesAdded)
-                                  : '—'}
+                                {bytesLabel(parent, fmtBytes)}
                               </span>
                             </div>
                           )}
