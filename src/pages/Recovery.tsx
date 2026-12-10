@@ -1051,6 +1051,22 @@ export function PlannerTaskPreview({ item }: { item: any }) {
   );
 }
 
+export function PlannerBucketPreview({ item }: { item: any }) {
+  const raw = item.metadata?.raw || {};
+  return (
+    <div className="item-preview">
+      <div className="preview-header">
+        <div className="preview-status">{raw.name || item.name}</div>
+        <PreviewLabel label="Type" value="Planner bucket" />
+        <PreviewLabel label="Plan" value={item.metadata?.planId || raw.planId} />
+      </div>
+      <div className="preview-body">
+        <p style={{ color: '#475569' }}>A bucket groups tasks in its plan. Its tasks are listed as separate items and are restored into this bucket.</p>
+      </div>
+    </div>
+  );
+}
+
 export function TodoTaskPreview({ item }: { item: any }) {
   const raw = item.metadata?.raw || {};
   const title = raw.title || item.name;
@@ -1940,6 +1956,8 @@ export function ItemPreview({ item }: { item: any }) {
   // Planner
   if (type === 'PLANNER_PLAN' || type === 'PLANNER_TASK' || type === 'PLANNER_TASK_DETAILS')
     return <PlannerTaskPreview item={item} />;
+  if (type === 'PLANNER_BUCKET')
+    return <PlannerBucketPreview item={item} />;
 
   // Microsoft To Do
   if (type === 'TODO_LIST' || type === 'TODO_TASK'
