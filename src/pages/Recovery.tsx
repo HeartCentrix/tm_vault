@@ -3,13 +3,25 @@ import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   SnapshotService, CONTENT_TABS, CONTENT_TAB_LABELS, calendarSelectionScope,
   type SnapshotItem, type SnapshotFolder, type ResourceWithBackups, type CalendarEvent, type ContentTab,
-  type ContentSnapshotsResponse, type CalendarSelectionScope,
+  type ContentSnapshotsResponse, type CalendarSelectionScope, type SnapshotItemDetail,
 } from '../services/snapshot';
 import { type RecoveryItem } from '../services/recovery';
 import { initialChatSelection } from '../utils/chatSelection';
+import { walkAllPages } from '../utils/folderWalk';
+import { folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
+
+const NO_FOLDERS: Set<string> = new Set();
+
+
+// Views that render a resource's whole file list (SharePoint, Groups & Teams, Entra, Power BI, Azure DB)
+// load every page: one 5,000-row page silently dropped the rest from the list and from select-all.
+async function listAllSnapshotFiles(snapshotId: string) {
+  const content = await walkAllPages((page, size) => SnapshotService.listSnapshotFiles(snapshotId, page, size), 5000);
+  return { content };
+}
 import { folderLabel } from '../utils/display';
-import { folderTicks, without } from '../utils/folderTicks';
-import { selectionLabel } from '../utils/selectionLabel';
+import { folderTicks } from '../utils/folderTicks';
+import { selectionLabel, type PendingFolder } from '../utils/selectionLabel';
 import { getResourcesByType } from '../services/resource';
 import { RestoreModal } from '../components/RestoreModal';
 import AzureDbRecoverModal from '../components/AzureDbRecoverModal';
@@ -147,6 +159,8 @@ function buildFolderRows(
   collapsed: Set<string>,
   searching: boolean,
 ): FolderRow[] {
+  // Folders holding no mail of their own are not in the server list: show them as parents.
+  folders = withParentFolders(folders);
   const paths = folders.map((f) => f.path);
   const hasChildren = (p: string) => paths.some((x) => x !== p && x.startsWith(p + '/'));
   const sorted = [...folders].sort((a, b) => {
@@ -3396,14 +3410,29 @@ function deriveDynamicColumns(rows: any[]): CatalogColumn[] | null {
   }));
 }
 
+/** Path-based folder selection a view reports to the Recovery page (see folderSelection). */
+interface SiteSelection {
+  ticked: Set<string>;
+  onTick: (path: string) => void;
+  /** Rows the view has loaded: lets ticked folders show them ticked and turns an untick into an exclusion. */
+  onRows: (rows: Array<{ id: string; folderPath?: string | null }>) => void;
+  /** Every folder with its own (non-rolled-up) item count: the selection count. */
+  onFolders: (folders: SnapshotFolder[]) => void;
+}
+
+// Rows per request in the SharePoint / group Files view. The view never holds a whole site: it lists
+// folders with counts and pages through the open folder only.
+const SP_PAGE = 200;
+
 function SharePointView({
-  resourceId, snapshots, selectedItems, onToggleItem, onSelectAll,
+  resourceId, snapshots, selectedItems, onToggleItem, onSelectAll, siteSelection,
 }: {
   resourceId: string;
   snapshots: SnapshotItem[];
   selectedItems: Set<string>;
   onToggleItem: (id: string) => void;
   onSelectAll: (ids: string[], checked: boolean) => void;
+  siteSelection?: SiteSelection;
 }) {
   const [view, setView] = useState<'content' | 'subsites'>('content');
 
@@ -3418,25 +3447,48 @@ function SharePointView({
       })[0] || null;
   }, [snapshots, resourceId]);
 
-  // Site content = items in the latest snapshot (loaded lazily on demand).
-  const [items, setItems] = useState<any[]>([]);
+  // The site's libraries / lists (SHAREPOINT_LIST rows — a handful) and every folder with its item
+  // count. Files are never loaded wholesale: `rows` is the open folder, one page at a time.
+  const [lists, setLists] = useState<SnapshotItemDetail[]>([]);
+  const [spFolders, setSpFolders] = useState<SnapshotFolder[]>([]);
+  const [items, setRows] = useState<SnapshotItemDetail[]>([]);
+  const [rowsTotal, setRowsTotal] = useState(0);
+  const [rowsPage, setRowsPage] = useState(1);
   const [itemsLoading, setItemsLoading] = useState(false);
+  const [moreLoading, setMoreLoading] = useState(false);
   const [itemsError, setItemsError] = useState<string | null>(null);
   // Path inside "{site_label}/lists/" — e.g. ["Site Pages"] or ["Site Pages","Templates"].
   // Empty array shows the lists themselves as folders.
   const [spPath, setSpPath] = useState<string[]>([]);
+  const onFolders = siteSelection?.onFolders;
+  const onRows = siteSelection?.onRows;
+  const latestId = latestSnapshot?.id;
 
   useEffect(() => {
-    if (view !== 'content' || !latestSnapshot) return;
+    if (view !== 'content' || !latestId) return;
+    let cancelled = false;
     setItemsLoading(true); setItemsError(null);
-    SnapshotService.listSnapshotFiles(latestSnapshot.id, 1, 5000)
-      .then(data => setItems(data.content || []))
-      .catch(err => { setItemsError(err.message || 'Failed to load files'); setItems([]); })
-      .finally(() => setItemsLoading(false));
-  }, [view, latestSnapshot?.id]);
+    Promise.all([
+      walkAllPages((page, size) => SnapshotService.listSnapshotFiles(latestId, page, size, undefined,
+        { itemType: 'SHAREPOINT_LIST' }), SP_PAGE),
+      walkAllPages(async (page, size) => {
+        const r = await SnapshotService.getFolders(latestId, undefined, page, size);
+        return { content: r.content, totalPages: r.hasMore ? page + 1 : page };
+      }, 500),
+    ])
+      .then(([listRows, folderRows]) => {
+        if (cancelled) return;
+        setLists(listRows);
+        setSpFolders(folderRows);
+        onFolders?.(folderRows);
+      })
+      .catch(err => { if (!cancelled) { setItemsError(err.message || 'Failed to load files'); setLists([]); setSpFolders([]); } })
+      .finally(() => { if (!cancelled) setItemsLoading(false); });
+    return () => { cancelled = true; };
+  }, [view, latestId, onFolders]);
 
   // Reset drill-down path whenever the snapshot changes.
-  useEffect(() => { setSpPath([]); }, [latestSnapshot?.id]);
+  useEffect(() => { setSpPath([]); }, [latestId]);
 
   // SharePoint breadcrumb navigation (`spPath`) is local state and
   // bypasses the parent's selectedFolder-based clear. Drop the parent's
@@ -3449,105 +3501,85 @@ function SharePointView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spPath]);
 
-  // Derive the site_label prefix ("Communication site/lists/") from any
-  // row — all rows share the same parent. Needed because folder_path
-  // is ABSOLUTE and we strip it to site-relative for navigation.
+  // Derive the site_label prefix ("Communication site/lists") from the list rows (or any folder).
+  // Needed because folder_path is ABSOLUTE and we strip it to site-relative for navigation.
   const spPrefix = useMemo(() => {
-    const probe = items.find(i => (i.folderPath || '').includes('/lists'));
-    if (!probe?.folderPath) return '';
     const marker = '/lists';
-    const idx = probe.folderPath.indexOf(marker);
-    return idx >= 0 ? probe.folderPath.slice(0, idx + marker.length) : '';
-  }, [items]);
+    for (const fp of [...lists.map(l => l.folderPath || ''), ...spFolders.map(f => f.path)]) {
+      const idx = fp.indexOf(marker);
+      if (idx >= 0) return fp.slice(0, idx + marker.length);
+    }
+    return '';
+  }, [lists, spFolders]);
 
-  // Group by folderPath → what shows at the current drill-down level.
-  //
-  // Rendering matches the AFI-style Site tab: the root level presents
-  // each SharePoint library/list as a folder row (appdata, appfiles,
-  // Documents, Site Pages, Style Library, ...) with a Modified date;
-  // drilling into one reveals its files and nested folders. SP list-
-  // container rows (item_type = SHAREPOINT_LIST) carry the list's
-  // name + last_modified, so we promote THEM into the folder rows
-  // at root instead of collecting folder names from deeper items.
-  //
-  // `folderMeta` carries the metadata we need to render the row
-  // (name, last_modified) so the table can show dates next to each
-  // library without a separate lookup pass.
+  const currentListRow = spPath.length > 0
+    ? lists.find(it => String(it.name || '').trim() === spPath[0])
+    : null;
+  const currentTemplate = normalizeTemplate((currentListRow?.metadata || {}).template);
+  // Catalogs and curated lists (Tasks / Events / …) render FLAT: every row under the list, no folders.
+  const listIsCatalog = spPath.length > 0
+    && (Boolean(currentListRow?.metadata?.is_catalog) || Boolean(CATALOG_COLUMNS[currentTemplate]));
+  const currentPrefix = spPrefix + (spPath.length ? '/' + spPath.join('/') : '');
+
+  // Item count under a folder, its subfolders included (the server's per-folder counts, rolled up).
+  const countUnder = useCallback((path: string) => spFolders.reduce(
+    (n, f) => n + (isCovered(f.path, [path]) ? f.count ?? 0 : 0), 0), [spFolders]);
+
+  // The open folder's rows, page by page (catalogs: every row under the list).
+  useEffect(() => {
+    if (view !== 'content' || !latestId || spPath.length === 0) { setRows([]); setRowsTotal(0); return; }
+    let cancelled = false;
+    setItemsLoading(true);
+    SnapshotService.listSnapshotFiles(latestId, 1, SP_PAGE, undefined,
+      { folder: currentPrefix, recursive: listIsCatalog })
+      .then(data => {
+        if (cancelled) return;
+        setRows(data.content || []); setRowsTotal(data.totalElements ?? (data.content || []).length); setRowsPage(1);
+        onRows?.(data.content || []);
+      })
+      .catch(err => { if (!cancelled) { setItemsError(err.message || 'Failed to load files'); setRows([]); } })
+      .finally(() => { if (!cancelled) setItemsLoading(false); });
+    return () => { cancelled = true; };
+  }, [view, latestId, currentPrefix, listIsCatalog, spPath.length, onRows]);
+
+  const loadMore = () => {
+    if (!latestId || moreLoading) return;
+    setMoreLoading(true);
+    SnapshotService.listSnapshotFiles(latestId, rowsPage + 1, SP_PAGE, undefined,
+      { folder: currentPrefix, recursive: listIsCatalog })
+      .then(data => {
+        setRows(prev => [...prev, ...(data.content || [])]); setRowsPage(p => p + 1);
+        onRows?.(data.content || []);
+      })
+      .catch(err => setItemsError(err.message || 'Failed to load files'))
+      .finally(() => setMoreLoading(false));
+  };
+
+  // What shows at the current level: at the root each library/list is a folder row (from its
+  // SHAREPOINT_LIST row, with its Modified date); inside, the subfolders come from the folder counts.
   const { displayRows, displayFolders, folderMeta } = useMemo(() => {
-    const prefix = spPrefix + (spPath.length ? '/' + spPath.join('/') : '');
-    const files: any[] = [];
-    const folderSet = new Set<string>();
     const meta: Record<string, { lastModified?: string; source?: 'list' | 'derived' }> = {};
-
-    // At the root of the Site tab, SHAREPOINT_LIST rows ARE the visible
-    // folders. Seed folderSet with their display names first so every
-    // library shows up even if it has zero captured items yet.
     if (spPath.length === 0) {
-      for (const it of items) {
-        if ((it.itemType || '') !== 'SHAREPOINT_LIST') continue;
-        const fp: string = it.folderPath || '';
-        if (!fp.startsWith(spPrefix)) continue;
+      const names = new Set<string>();
+      for (const it of lists) {
         const listName = String(it.name || '').trim();
-        if (!listName) continue;
-        folderSet.add(listName);
+        if (!listName || !(it.folderPath || '').startsWith(spPrefix)) continue;
+        names.add(listName);
         const ed = it.metadata || {};
-        const lastModified = ed.last_modified || (ed.raw && ed.raw.lastModifiedDateTime) || it.updatedAt || undefined;
-        meta[listName] = { lastModified, source: 'list' };
+        meta[listName] = { lastModified: ed.last_modified || (ed.raw && ed.raw.lastModifiedDateTime) || it.createdAt || undefined, source: 'list' };
       }
-      return {
-        displayRows: [],
-        displayFolders: Array.from(folderSet).sort((a, b) => a.localeCompare(b)),
-        folderMeta: meta,
-      };
+      return { displayRows: [] as SnapshotItemDetail[], displayFolders: Array.from(names).sort((a, b) => a.localeCompare(b)), folderMeta: meta };
     }
-
-    // Inside a list: check whether the top-level list should render as
-    // a FLAT table (every row at one level, no folder drilldown). This
-    // matches SharePoint's native list-view UX for catalogs AND standard
-    // lists like Tasks / Events / Announcements. We flatten whenever
-    // either the list row says is_catalog OR we have a curated column
-    // set for its template (which implies "this is a list, not a file
-    // library"). Plain document libraries without a curated entry keep
-    // the classic folder drill-down.
-    const listRow = items.find(it =>
-      (it.itemType || '') === 'SHAREPOINT_LIST' &&
-      String(it.name || '').trim() === spPath[0]
-    );
-    const listTemplate = normalizeTemplate((listRow?.metadata || {}).template);
-    const listHasCuratedGrid = Boolean(CATALOG_COLUMNS[listTemplate]);
-    const listIsCatalog = Boolean(listRow?.metadata?.is_catalog) || listHasCuratedGrid;
-
-    for (const it of items) {
-      if ((it.itemType || '') === 'SHAREPOINT_LIST') continue;  // handled above
-      const fp: string = it.folderPath || '';
-      if (!fp.startsWith(prefix)) continue;
-      const rest = fp.slice(prefix.length).replace(/^\//, '');
-      if (rest === '' || listIsCatalog) {
-        // Flat view: every descendant is a row; no folder nesting.
-        files.push(it);
-      } else {
-        const seg = rest.split('/')[0];
-        if (!seg) continue;
-        folderSet.add(seg);
-        // Keep the newest lastModifiedDateTime seen under each folder
-        // so the "Last modified" column shows meaningful values.
-        const ed = it.metadata || {};
-        const candidate = ed.raw && ed.raw.lastModifiedDateTime;
-        if (candidate) {
-          const prev = meta[seg]?.lastModified;
-          if (!prev || candidate > prev) meta[seg] = { lastModified: candidate, source: meta[seg]?.source || 'derived' };
-        }
+    const subs = new Set<string>();
+    if (!listIsCatalog) {
+      for (const f of spFolders) {
+        if (!f.path.startsWith(currentPrefix + '/')) continue;
+        const seg = f.path.slice(currentPrefix.length + 1).split('/')[0];
+        if (seg) subs.add(seg);
       }
     }
-
-    return {
-      displayRows: files,
-      displayFolders: listIsCatalog
-        ? []
-        : Array.from(folderSet).sort((a, b) => a.localeCompare(b)),
-      folderMeta: meta,
-    };
-  }, [items, spPrefix, spPath]);
+    return { displayRows: items, displayFolders: Array.from(subs).sort((a, b) => a.localeCompare(b)), folderMeta: meta };
+  }, [lists, spFolders, items, spPrefix, spPath, currentPrefix, listIsCatalog]);
 
   // Subsites = live Graph lookup. Doesn't depend on snapshots.
   const [subsites, setSubsites] = useState<any[]>([]);
@@ -3563,7 +3595,16 @@ function SharePointView({
       .finally(() => setSubsitesLoading(false));
   }, [view, resourceId]);
 
-  const allChecked = items.length > 0 && items.every(i => selectedItems.has(i.id));
+  // Header box = the open level as a whole: inside a folder it ticks that folder's path (all of it, every
+  // page and subfolder); at the root it ticks every library. Never just the loaded rows.
+  const ticked = siteSelection?.ticked ?? NO_FOLDERS;
+  const levelPaths = spPath.length === 0 ? displayFolders.map(name => `${spPrefix}/${name}`) : [currentPrefix];
+  const allChecked = levelPaths.length > 0 && levelPaths.every(path => isCovered(path, ticked));
+  const toggleLevel = (checked: boolean) => {
+    if (!siteSelection) { onSelectAll(displayRows.map(i => i.id), checked); return; }
+    for (const path of levelPaths) if (isCovered(path, ticked) !== checked) siteSelection.onTick(path);
+  };
+  const levelCount = spPath.length === 0 ? levelPaths.reduce((n, p) => n + countUnder(p), 0) : countUnder(currentPrefix) || rowsTotal;
 
   // Pick the column grid for the current folder:
   //   1. If the current list's template has a curated CATALOG_COLUMNS
@@ -3572,13 +3613,6 @@ function SharePointView({
   //   2. Else, if any row has FieldValuesAsText columns we haven't seen
   //      a template for, derive columns dynamically as a best-effort.
   //   3. Else, null → render the default file grid (Owner/Modified/Size).
-  const currentListRow = spPath.length > 0
-    ? items.find(it =>
-        (it.itemType || '') === 'SHAREPOINT_LIST' &&
-        String(it.name || '').trim() === spPath[0]
-      )
-    : null;
-  const currentTemplate = normalizeTemplate((currentListRow?.metadata || {}).template);
   const catalogColumns = useMemo(() => {
     const curated = CATALOG_COLUMNS[currentTemplate];
     if (curated) return curated;
@@ -3591,24 +3625,13 @@ function SharePointView({
   // user can open in a new tab. Hostname is derived from the list's
   // webUrl (set at backup-time from Graph's SP list.webUrl field).
   const siteOrigin = useMemo(() => {
-    const webUrl = spPath.length > 0
-      ? (items.find(it =>
-          (it.itemType || '') === 'SHAREPOINT_LIST' &&
-          String(it.name || '').trim() === spPath[0]
-        )?.metadata?.web_url as string | undefined)
-      : undefined;
-    if (!webUrl) {
-      // Fall back to any list's webUrl on the site — they all share host.
-      const anyList = items.find(it =>
-        (it.itemType || '') === 'SHAREPOINT_LIST' && (it.metadata as any)?.web_url
-      );
-      if (anyList) {
-        try { return new URL((anyList.metadata as any).web_url).origin; } catch { /* ignore */ }
-      }
-      return '';
-    }
+    const webUrlOf = (it: SnapshotItemDetail | undefined) => it?.metadata?.web_url as string | undefined;
+    // The open list's webUrl, else any list's — they all share the host.
+    const webUrl = (spPath.length > 0 ? webUrlOf(lists.find(it => String(it.name || '').trim() === spPath[0])) : undefined)
+      ?? webUrlOf(lists.find(it => webUrlOf(it)));
+    if (!webUrl) return '';
     try { return new URL(webUrl).origin; } catch { return ''; }
-  }, [items, spPath]);
+  }, [lists, spPath]);
 
   // Turn a possibly-server-relative value into a full URL. Returns null
   // when we can't build one (no hostname, empty value, not a URL shape).
@@ -3662,8 +3685,8 @@ function SharePointView({
                 ))}
               </span>
               <span className="od-count">
-                {(displayFolders.length + displayRows.length) > 0
-                  ? `${displayFolders.length} folder${displayFolders.length === 1 ? '' : 's'}, ${displayRows.length} item${displayRows.length === 1 ? '' : 's'}`
+                {(displayFolders.length + rowsTotal) > 0
+                  ? `${displayFolders.length} folder${displayFolders.length === 1 ? '' : 's'}, ${rowsTotal.toLocaleString()} item${rowsTotal === 1 ? '' : 's'}`
                   : ''}
               </span>
             </div>
@@ -3673,7 +3696,7 @@ function SharePointView({
               <div className="loading-container"><div className="spinner" /><p>Loading files...</p></div>
             ) : itemsError ? (
               <div className="pbi-empty"><p>{itemsError}</p></div>
-            ) : items.length === 0 ? (
+            ) : (displayFolders.length + displayRows.length) === 0 ? (
               <div className="pbi-empty"><p>No items captured in this snapshot yet.</p></div>
             ) : (
               <div className="od-list">
@@ -3688,7 +3711,10 @@ function SharePointView({
                       <input
                         type="checkbox"
                         checked={allChecked}
-                        onChange={e => onSelectAll(displayRows.map(i => i.id), e.target.checked)}
+                        disabled={levelCount === 0}
+                        onChange={e => toggleLevel(e.target.checked)}
+                        aria-label={`Select all ${levelCount.toLocaleString()} items here, subfolders included`}
+                        title={`Select all ${levelCount.toLocaleString()} items here, subfolders included`}
                       />
                     </div>
                     <div className="od-th od-th-name">Name</div>
@@ -3710,19 +3736,11 @@ function SharePointView({
                       const lastMod = m?.lastModified
                         ? fmtLocalDate(m.lastModified, { month: 'short', day: 'numeric', year: 'numeric' })
                         : '—';
-                      // Recursive folder select: match every non-container item
-                      // whose folder_path sits at or under this folder's full
-                      // prefix. SHAREPOINT_LIST rows are containers, not files
-                      // the user would download — excluded from the id set.
+                      // Folder select = its PATH (every item at or under it, server-expanded on
+                      // restore / download); the count is the server's, rolled up.
                       const folderPrefix = spPrefix + '/' + [...spPath, seg].join('/');
-                      const folderItemIds = items
-                        .filter(it => {
-                          if ((it.itemType || '') === 'SHAREPOINT_LIST') return false;
-                          const fp = it.folderPath || '';
-                          return fp === folderPrefix || fp.startsWith(folderPrefix + '/');
-                        })
-                        .map(it => it.id);
-                      const folderChecked = folderItemIds.length > 0 && folderItemIds.every(id => selectedItems.has(id));
+                      const folderCount = countUnder(folderPrefix);
+                      const folderChecked = isCovered(folderPrefix, ticked);
                       return (
                       <div
                         key={`folder-${seg}`}
@@ -3734,11 +3752,11 @@ function SharePointView({
                           <input
                             type="checkbox"
                             checked={folderChecked}
-                            disabled={folderItemIds.length === 0}
-                            onChange={e => onSelectAll(folderItemIds, e.target.checked)}
-                            title={folderItemIds.length === 0
+                            disabled={folderCount === 0 || !siteSelection}
+                            onChange={() => siteSelection?.onTick(folderPrefix)}
+                            title={folderCount === 0
                               ? 'No selectable files in this folder'
-                              : 'Select all files in this folder recursively'}
+                              : `Select all ${folderCount.toLocaleString()} items in this folder, subfolders included`}
                           />
                         </div>
                         <div className="od-td od-td-name" title={seg}>
@@ -3869,6 +3887,13 @@ function SharePointView({
                     })}
                   </div>
                 </div>
+                {displayRows.length < rowsTotal && (
+                  <div className="od-load-more">
+                    <button type="button" className="action-btn" onClick={loadMore} disabled={moreLoading}>
+                      {moreLoading ? 'Loading…' : `Load more (${displayRows.length.toLocaleString()} of ${rowsTotal.toLocaleString()} shown)`}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -4867,7 +4892,7 @@ function AzureDbView({
   useEffect(() => {
     if (!latestSnapshot) { setItems([]); return; }
     setLoading(true);
-    SnapshotService.listSnapshotFiles(latestSnapshot.id, 1, 5000)
+    listAllSnapshotFiles(latestSnapshot.id)
       .then(data => setItems(data.content || []))
       .catch(() => { setItems([]); })
       .finally(() => setLoading(false));
@@ -5170,7 +5195,7 @@ function PowerBiFilesView({
     }
     setLoading(true);
     setError(null);
-    SnapshotService.listSnapshotFiles(latestSnapshot.id, 1, 500)
+    listAllSnapshotFiles(latestSnapshot.id)
       .then(data => setItems(data.content || []))
       .catch(err => { setError(err.message || 'Failed to load files'); setItems([]); })
       .finally(() => setLoading(false));
@@ -5326,7 +5351,7 @@ function sanitizeMessageHtml(raw: any): string {
 }
 
 function GroupTeamsView({
-  resourceId, snapshots, selectedItems, onToggleItem, onSelectAll,
+  resourceId, snapshots, selectedItems, onToggleItem, onSelectAll, siteSelection,
   activeTab: controlledTab, onTabChange,
 }: {
   resourceId: string;
@@ -5334,6 +5359,7 @@ function GroupTeamsView({
   selectedItems: Set<string>;
   onToggleItem: (id: string) => void;
   onSelectAll: (ids: string[], checked: boolean) => void;
+  siteSelection?: SiteSelection;
   // Optional controlled-tab mode — parent can drive the active tab so
   // the Download / Recover modals can route by (resourceKind × tab).
   // Omitting both keeps the legacy internal-state behaviour.
@@ -5363,7 +5389,7 @@ function GroupTeamsView({
   useEffect(() => {
     if (!latestSnapshot) { setItems([]); return; }
     setLoading(true);
-    SnapshotService.listSnapshotFiles(latestSnapshot.id, 1, 5000)
+    listAllSnapshotFiles(latestSnapshot.id)
       .then(data => setItems(data.content || []))
       .catch(() => { setItems([]); })
       .finally(() => setLoading(false));
@@ -5701,6 +5727,7 @@ function GroupTeamsView({
             selectedItems={selectedItems}
             onToggleItem={onToggleItem}
             onSelectAll={onSelectAll}
+            siteSelection={siteSelection}
           />
         </div>
       );
@@ -6079,7 +6106,7 @@ function EntraDirectoryView({
   useEffect(() => {
     if (!latestSnapshot) { setItems([]); return; }
     setLoading(true);
-    SnapshotService.listSnapshotFiles(latestSnapshot.id, 1, 5000)
+    listAllSnapshotFiles(latestSnapshot.id)
       .then(data => setItems(data.content || []))
       .catch(() => { setItems([]); })
       .finally(() => setLoading(false));
@@ -6844,8 +6871,6 @@ export default function Recovery() {
   // EITHER tick whole folders (folder-level PST) OR navigate into a folder and
   // tick individual items (item-level PST) — the two no longer collide.
   const [archiveFolderChecked, setArchiveFolderChecked] = useState<Set<string>>(new Set());
-  // Folders whose id-walk is still resolving (mirrors genericFolderBusy).
-  const [archiveFolderBusy, setArchiveFolderBusy] = useState<Set<string>>(new Set());
   const [archiveFolders, setArchiveFolders] = useState<SnapshotFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
   // Left-panel folders pagination — 50 at a time, infinite-scroll appends.
@@ -6883,7 +6908,6 @@ export default function Recovery() {
   // from the backend. Used to disable the folder-row checkbox in-flight so
   // rapid clicks don't fire multiple overlapping requests for the same
   // folder. Clears when the fetch resolves.
-  const [oneDriveFolderBusy, setOneDriveFolderBusy] = useState<Set<string>>(new Set());
 
   // OneDrive-only: folder paths the user has visibly "checked". Needed for
   // checkbox UI state (the fetch is async, so we can't derive a folder's
@@ -6898,7 +6922,6 @@ export default function Recovery() {
   // because the two fetch paths use different endpoints and their
   // selected state should not cross-contaminate when the user switches
   // content-type tabs.
-  const [genericFolderBusy, setGenericFolderBusy] = useState<Set<string>>(new Set());
   // Tokens for the folder id-walks above (generic / archive / OneDrive): the latest click wins.
   const folderTicksRef = useRef(folderTicks());
   const [genericFolderSelected, setGenericFolderSelected] = useState<Set<string>>(new Set());
@@ -6910,6 +6933,9 @@ export default function Recovery() {
   // the modals as `excludedItemIds` (minus anything currently ticked)
   // and subtracted server-side by shared.folder_resolver.
   const [folderExcludedIds, setFolderExcludedIds] = useState<Set<string>>(new Set());
+  // SharePoint site / group Files view: ticked folder paths and the site's folder counts.
+  const [siteFolderSelected, setSiteFolderSelected] = useState<Set<string>>(new Set());
+  const [siteFolders, setSiteFolders] = useState<SnapshotFolder[]>([]);
 
   // Merge current searchParams with a partial patch and push a new history
   // entry so the browser back/forward buttons walk back/forward through state
@@ -6944,7 +6970,6 @@ export default function Recovery() {
       setArchiveSelected(false);
       setArchiveFolder(null);
       setArchiveFolderChecked(new Set());
-      setArchiveFolderBusy(new Set());
       folderTicksRef.current.reset();
     }
     const v = searchParams.get('view');
@@ -7690,24 +7715,34 @@ export default function Recovery() {
   // missing and its children would render orphaned. Synthesize every ancestor
   // prefix so the full hierarchy (subfolder of subfolder …) always shows,
   // ordered parent-before-child by lexical path sort.
-  const archiveTree = useMemo(() => {
-    const counts = new Map(archiveFolders.map(f => [f.path, f.count] as const));
-    const paths = new Set<string>();
-    for (const f of archiveFolders) {
-      const parts = f.path.split('/');
-      for (let i = 1; i <= parts.length; i++) paths.add(parts.slice(0, i).join('/'));
-    }
-    return [...paths].sort((a, b) => a.localeCompare(b))
-      .map(path => ({ path, count: counts.get(path) ?? 0 }));
-  }, [archiveFolders]);
+  // Parents are counted with what is under them, as in the mailbox tree (withParentFolders).
+  const archiveTree = useMemo(() => withParentFolders(archiveFolders.map(f => ({ path: f.path, count: f.count })))
+    .sort((a, b) => a.path.localeCompare(b.path)), [archiveFolders]);
 
   // Folder ticks still resolving their ids. Until they settle, selectedItems.size is a
   // running partial count: the counter says "Selecting N items…" and actions wait.
-  const selectionPending = [
-    ...[...genericFolderBusy].map(p => ({ count: folders.find(f => f.path === p)?.count })),
-    ...[...archiveFolderBusy].map(p => ({ count: archiveTree.find(f => f.path === p)?.count })),
-    ...[...oneDriveFolderBusy].map(() => ({})),
-  ];
+  const selectionPending: PendingFolder[] = [];
+
+  // Folder of every row the user has loaded: tells whether a picked id is already inside a ticked folder.
+  const idFolderRef = useRef(new Map<string, string>());
+  useMemo(() => { for (const it of recoveryItems) idFolderRef.current.set(it.id, it.folderPath || ''); }, [recoveryItems]);
+  const tickedFolders = useMemo<Set<string>>(() => (siteFolderSelected.size ? siteFolderSelected
+    : archiveSelected ? archiveFolderChecked
+    : activeContentType === 'onedrive' ? oneDriveFolderSelected
+    : activeContentType !== 'chats' ? genericFolderSelected : NO_FOLDERS),
+  [siteFolderSelected, archiveSelected, archiveFolderChecked, activeContentType, oneDriveFolderSelected, genericFolderSelected]);
+  // What restore / download send and what the counter shows (see folderScope).
+  const selectionScope = folderScope({
+    ticked: tickedFolders, selectedIds: selectedItems, folderOf: id => idFolderRef.current.get(id),
+    excluded: folderExcludedIds, folders: siteFolderSelected.size ? siteFolders : archiveSelected ? archiveFolders : folders,
+  });
+  // Lazily loaded pages under a ticked folder show ticked (unless the user unticked the row). The site
+  // view's rows are checked against the ticks where it renders them (isCovered).
+  useEffect(() => {
+    if (!tickedFolders.size) return;
+    const add = recoveryItems.filter(it => isCovered(it.folderPath, tickedFolders) && !folderExcludedIds.has(it.id)).map(it => it.id);
+    if (add.length) setSelectedItems(prev => (add.every(id => prev.has(id)) ? prev : new Set([...prev, ...add])));
+  }, [recoveryItems, tickedFolders, folderExcludedIds]);
 
   // Append next page when itemPage advances (driven by the scroll handler
   // below). Separate effect so the fresh-load above doesn't re-run on every
@@ -7817,12 +7852,15 @@ export default function Recovery() {
     setSelectedItems(new Set());
     setThreadChatId(null);
     setOneDriveFolderSelected(new Set());
-    setOneDriveFolderBusy(new Set());
     setGenericFolderSelected(new Set());
-    setGenericFolderBusy(new Set());
+    setArchiveFolderChecked(new Set());
+    setSiteFolderSelected(new Set());
     setFolderExcludedIds(new Set());
+    idFolderRef.current.clear();
     folderTicksRef.current.reset();
-  }, [selectedSnapshotId, activeContentType, searchParams.get('tab'), selectedFolder, selectedChatId]);
+    // Online Archive navigates by archiveFolder, not selectedFolder: opening Big-Real kept 50 rows picked
+    // in "all archive" view (1,405 selected for a 1,355-message folder). Opening a folder starts clean.
+  }, [selectedSnapshotId, activeContentType, searchParams.get('tab'), selectedFolder, selectedChatId, archiveSelected, archiveFolder]);
 
   // Left-panel grouping is uniform across mail / onedrive / contacts /
   // chats — all driven by the active tab's snapshot's distinct folder_paths.
@@ -8087,7 +8125,7 @@ export default function Recovery() {
     // the item straight back into the restore/export. Re-ticking lifts
     // the exclusion. Excluding an id outside every ticked folder is a
     // harmless no-op in the resolver.
-    if (deselecting && (genericFolderSelected.size > 0 || (archiveSelected && archiveFolderChecked.size > 0))) {
+    if (deselecting && tickedFolders.size > 0) {
       setFolderExcludedIds(prev => new Set(prev).add(itemId));
     } else if (!deselecting && folderExcludedIds.has(itemId)) {
       setFolderExcludedIds(prev => {
@@ -8098,181 +8136,71 @@ export default function Recovery() {
     }
   };
 
-  // OneDrive: recursive folder-select. Fetches every file id whose
-  // folder_path starts with this folder's path, then toggles them all in
-  // selectedItems. If ANY ids under the folder are already selected we
-  // interpret the click as "unselect the folder" and remove them;
-  // otherwise we add them. Busy-state prevents overlapping fetches.
-  const handleOneDriveFolderCheck = useCallback(async (folderPath: string) => {
-    if (!selectedSnapshotId) return;
-    const key = `o:${folderPath}`;
-    const alreadySelected = oneDriveFolderSelected.has(folderPath);
-    setOneDriveFolderSelected(prev => {
+
+  // Folder checkbox (Mail / Contacts / Calendar folders, Online Archive folders). A tick is the folder's
+  // PATH: restore / download send it and the server expands it, subfolders included (folder_resolver), so
+  // no folder is ever enumerated in the browser, whatever its size. Loaded rows under it show ticked (the
+  // effect below keeps lazy-loaded pages in step); unticking one of them makes it an exclusion. The count
+  // comes from the server's folder counts (folderScope). Chats and OneDrive have their own handlers.
+  const toggleFolderTick = useCallback((folderPath: string, ticked: Set<string>,
+                                        setTicked: React.Dispatch<React.SetStateAction<Set<string>>>) => {
+    const untick = ticked.has(folderPath);
+    setTicked(prev => {
       const next = new Set(prev);
-      if (alreadySelected) next.delete(folderPath);
-      else next.add(folderPath);
+      if (untick) next.delete(folderPath); else next.add(folderPath);
       return next;
     });
-    const prefix = folderPath.endsWith('/') ? folderPath : folderPath + '/';
-    const visibleIds = recoveryItems
-      .filter(it => {
-        const fp = it.folderPath || '';
-        return fp === folderPath || fp.startsWith(prefix);
-      })
-      .map(it => it.id);
-    if (alreadySelected) {
-      // Untick is instant: drop any walk in flight, remove what the tick added.
-      const ids = [...folderTicksRef.current.stop(key), ...visibleIds];
-      setOneDriveFolderBusy(prev => without(prev, [folderPath]));
-      setSelectedItems(prev => without(prev, ids));
+    const under = (id: string) => isCovered(idFolderRef.current.get(id), [folderPath]);
+    if (untick) {
+      // Rows this tick covered go, unless another tick still covers them; its exclusions lapse.
+      const others = [...ticked].filter(t => t !== folderPath);
+      setSelectedItems(prev => new Set([...prev].filter(id => !under(id) || isCovered(idFolderRef.current.get(id), others))));
+      setFolderExcludedIds(prev => new Set([...prev].filter(id => !under(id))));
       return;
     }
-    // Visible rows tick at once; the walk adds the hidden-page ids.
-    setSelectedItems(prev => new Set([...prev, ...visibleIds]));
-    const token = folderTicksRef.current.start(key);
-    setOneDriveFolderBusy(prev => new Set(prev).add(folderPath));
-    let found: string[] | null = null;
-    try {
-      found = await SnapshotService.getOneDriveIdsByPrefix(selectedSnapshotId, folderPath);
-    } catch (e) {
-      console.error('Folder-select fetch failed:', e);
-    }
-    const ids = folderTicksRef.current.finish(key, token, found ?? []);
-    if (ids === null) return; // unticked / superseded meanwhile
-    setOneDriveFolderBusy(prev => without(prev, [folderPath]));
-    if (!found || found.length === 0) {
-      // Failed, or no files under it: roll back the tick and say why, so the
-      // user is not left in front of "Download" with nothing selected.
-      folderTicksRef.current.stop(key);
-      setOneDriveFolderSelected(prev => without(prev, [folderPath]));
-      setDownloadError(found ? `No files found under ${folderPath}.` : 'Failed to fetch folder contents.');
-      return;
-    }
-    setSelectedItems(prev => new Set([...prev, ...ids]));
-  }, [selectedSnapshotId, oneDriveFolderSelected, recoveryItems]);
+    // (Re)ticking means "everything in it": earlier exclusions under it lapse.
+    const loaded = [...idFolderRef.current].filter(([, folder]) => isCovered(folder, [folderPath])).map(([id]) => id);
+    setSelectedItems(prev => new Set([...prev, ...loaded]));
+    setFolderExcludedIds(prev => new Set([...prev].filter(id => !under(id))));
+  }, []);
 
-  // Generic folder check — used by Mail / Contacts / Calendar folder
-  // rows. Toggles "every item in this folder" into/out of selectedItems
-  // via SnapshotService.searchItems with folder_path=<folder> and a
-  // page size large enough that a single call covers typical folders.
-  // Chats + OneDrive have their own handlers (different semantics).
-  const handleGenericFolderCheck = useCallback(async (folderPath: string) => {
+  const handleGenericFolderCheck = useCallback((folderPath: string) => {
     if (!selectedSnapshotId || !selectedResource) return;
-    const key = `g:${folderPath}`;
-    const alreadySelected = genericFolderSelected.has(folderPath);
-    setGenericFolderSelected(prev => {
-      const next = new Set(prev);
-      if (alreadySelected) next.delete(folderPath);
-      else next.add(folderPath);
-      return next;
-    });
-    const visibleIds = recoveryItems
-      .filter(it => (it.folderPath || '') === folderPath)
-      .map(it => it.id);
-    if (alreadySelected) {
-      // Untick is instant: drop any walk in flight, remove what the tick added.
-      const ids = [...folderTicksRef.current.stop(key), ...visibleIds];
-      setGenericFolderBusy(prev => without(prev, [folderPath]));
-      setSelectedItems(prev => without(prev, ids));
-      return;
-    }
-    // Visible rows tick at once; the walk below adds the hidden-page ids.
-    // (Re)ticking the folder means "everything in it" — earlier per-item
-    // exclusions under it must not keep subtracting from the server-side
-    // expansion.
-    setSelectedItems(prev => new Set([...prev, ...visibleIds]));
-    setFolderExcludedIds(prev => without(prev, visibleIds));
-    const token = folderTicksRef.current.start(key);
-    setGenericFolderBusy(prev => new Set(prev).add(folderPath));
-    let found: string[] | null = null;
-    try {
-      const allIds: string[] = [];
-      for (let page = 1; ; page++) {
-        const resp = await SnapshotService.searchItems(selectedResource.id, {
-          folderPath,
-          snapshotId: selectedSnapshotId,
-          page,
-          size: 1000, // /snapshots/search caps size at 1000 (422 above)
-        });
-        const content = (resp as any).content || (resp as any).items || [];
-        for (const it of content) allIds.push(it.id);
-        if (content.length < 1000) break;
-        if (!folderTicksRef.current.walking(key, token)) break; // unticked: stop paging
-      }
-      found = allIds;
-    } catch (e) {
-      console.error('Folder-select fetch failed:', e);
-    }
-    const ids = folderTicksRef.current.finish(key, token, found ?? []);
-    if (ids === null) return; // unticked / superseded meanwhile
-    setGenericFolderBusy(prev => without(prev, [folderPath]));
-    if (!found) {
-      folderTicksRef.current.stop(key);
-      setGenericFolderSelected(prev => without(prev, [folderPath]));
-      return;
-    }
-    // 0 ids (search indexing nuance): keep the folder ticked — folderPaths
-    // is forwarded to the backend resolver, which may find rows search didn't.
-    setSelectedItems(prev => new Set([...prev, ...ids]));
-    setFolderExcludedIds(prev => without(prev, ids));
-  }, [selectedSnapshotId, selectedResource, genericFolderSelected, recoveryItems]);
+    toggleFolderTick(folderPath, genericFolderSelected, setGenericFolderSelected);
+  }, [selectedSnapshotId, selectedResource, genericFolderSelected, toggleFolderTick]);
 
-  // Online Archive folder checkbox — the archive twin of
-  // handleGenericFolderCheck. Ticking a folder selects EVERY item in it (so
-  // the user sees the rows tick + the count update, not a mysterious folder-
-  // only state), and keeps the path in archiveFolderChecked so the export
-  // scopes folder-level. Uses the dedicated listArchive endpoint (archive
-  // items live in the archive child snapshot, not the primary).
-  const handleArchiveFolderCheck = useCallback(async (folderPath: string) => {
-    const archiveSnap = contentSnapshots?.byContent?.archive?.snapshotId;
-    if (!archiveSnap) return;
-    const key = `a:${folderPath}`;
-    const alreadySelected = archiveFolderChecked.has(folderPath);
-    setArchiveFolderChecked(prev => {
-      const next = new Set(prev);
-      if (alreadySelected) next.delete(folderPath); else next.add(folderPath);
-      return next;
-    });
-    const visibleIds = recoveryItems
-      .filter(it => (it.folderPath || '') === folderPath)
-      .map(it => it.id);
-    if (alreadySelected) {
-      // Untick is instant: drop any walk in flight, remove what the tick added.
-      const ids = [...folderTicksRef.current.stop(key), ...visibleIds];
-      setArchiveFolderBusy(prev => without(prev, [folderPath]));
-      setSelectedItems(prev => without(prev, ids));
-      return;
-    }
-    setSelectedItems(prev => new Set([...prev, ...visibleIds]));
-    const token = folderTicksRef.current.start(key);
-    setArchiveFolderBusy(prev => new Set(prev).add(folderPath));
-    let found: string[] | null = null;
-    try {
-      const allIds: string[] = [];
-      for (let page = 1; ; page++) {
-        const resp = await SnapshotService.listArchive(
-          archiveSnap, activeContentType as ContentTab, page, 500, '', folderPath, // 500 = endpoint max
-        );
-        const content = (resp as any).content || [];
-        for (const it of content) allIds.push(it.id);
-        if (content.length < 500) break;
-        if (!folderTicksRef.current.walking(key, token)) break; // unticked: stop paging
-      }
-      found = allIds;
-    } catch (e) {
-      console.error('Archive folder-select fetch failed:', e);
-    }
-    const ids = folderTicksRef.current.finish(key, token, found ?? []);
-    if (ids === null) return; // unticked / superseded meanwhile
-    setArchiveFolderBusy(prev => without(prev, [folderPath]));
-    if (!found) {
-      folderTicksRef.current.stop(key);
-      setArchiveFolderChecked(prev => without(prev, [folderPath]));
-      return;
-    }
-    // 0 ids: keep the folder ticked — export scopes via folderPaths.
-    setSelectedItems(prev => new Set([...prev, ...ids]));
-  }, [contentSnapshots, archiveFolderChecked, recoveryItems, activeContentType]);
+  const handleArchiveFolderCheck = useCallback((folderPath: string) => {
+    if (!contentSnapshots?.byContent?.archive?.snapshotId) return;
+    toggleFolderTick(folderPath, archiveFolderChecked, setArchiveFolderChecked);
+  }, [contentSnapshots, archiveFolderChecked, toggleFolderTick]);
+
+  // OneDrive folder (or the whole drive at "/"): the same path tick — a drive of any size is never
+  // enumerated; restore / download send the path and the server expands it.
+  const handleOneDriveFolderCheck = useCallback((folderPath: string) => {
+    if (!selectedSnapshotId) return;
+    toggleFolderTick(folderPath, oneDriveFolderSelected, setOneDriveFolderSelected);
+  }, [selectedSnapshotId, oneDriveFolderSelected, toggleFolderTick]);
+
+  // SharePoint site / group Files: the view pages one folder at a time and reports what it loaded.
+  const siteTickRef = useRef({ ticked: siteFolderSelected, excluded: folderExcludedIds });
+  siteTickRef.current = { ticked: siteFolderSelected, excluded: folderExcludedIds };
+  const onSiteRows = useCallback((rows: Array<{ id: string; folderPath?: string | null }>) => {
+    for (const r of rows) idFolderRef.current.set(r.id, r.folderPath || '');
+    const { ticked, excluded } = siteTickRef.current;
+    const add = rows.filter(r => isCovered(r.folderPath || '', ticked) && !excluded.has(r.id)).map(r => r.id);
+    if (add.length) setSelectedItems(prev => new Set([...prev, ...add]));
+  }, []);
+  const siteSelection = useMemo<SiteSelection>(() => ({
+    ticked: siteFolderSelected,
+    onTick: (path: string) => toggleFolderTick(path, siteFolderSelected, setSiteFolderSelected),
+    onRows: onSiteRows,
+    onFolders: setSiteFolders,
+  }), [siteFolderSelected, toggleFolderTick, onSiteRows]);
+  // Its "clear" (drill in / out) also drops the folder ticks.
+  const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
+    setSelectedItems(checked ? new Set(ids) : new Set());
+    if (!checked) { setSiteFolderSelected(new Set()); setFolderExcludedIds(new Set()); }
+  }, []);
 
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
@@ -8546,10 +8474,8 @@ export default function Recovery() {
                 snapshots={snapshots}
                 selectedItems={selectedItems}
                 onToggleItem={toggleSelectItem}
-                onSelectAll={(ids, checked) => {
-                  if (checked) setSelectedItems(new Set(ids));
-                  else setSelectedItems(new Set());
-                }}
+                onSelectAll={clearSiteSelection}
+                siteSelection={siteSelection}
               />
             </div>
           </>
@@ -8641,10 +8567,8 @@ export default function Recovery() {
             snapshots={snapshots}
             selectedItems={selectedItems}
             onToggleItem={toggleSelectItem}
-            onSelectAll={(ids, checked) => {
-              if (checked) setSelectedItems(new Set(ids));
-              else setSelectedItems(new Set());
-            }}
+            onSelectAll={clearSiteSelection}
+            siteSelection={siteSelection}
             activeTab={groupTeamsTab}
             onTabChange={setGroupTeamsTab}
           />
@@ -8910,7 +8834,18 @@ export default function Recovery() {
                   && !!selectedFolder
                   && selectedFolder !== 'all'
                   && genericFolderSelected.has(selectedFolder);
-                const covered = itemCount > 0 && selectedItems.size >= itemCount;
+                // A chat is selected whole (by chatId, like its left-panel box): the loaded page is
+                // only the newest messages, so ids alone would export that page.
+                const chatWhole = activeContentType === 'chats' && !!selectedChatId && threadChatId === selectedChatId;
+                // The open folder sits inside a ticked folder: it is selected whole, however much is loaded.
+                const viewFolder = archiveSelected ? archiveFolder : selectedFolder;
+                const covered = chatWhole || (!!viewFolder && viewFolder !== 'all' && isCovered(viewFolder, tickedFolders) && folderExcludedIds.size === 0)
+                  || (itemCount > 0 && selectionScope.count >= itemCount);
+                // Of the selection, how much is in the open folder: the rest was picked in other folders.
+                const inView = (id: string) => idFolderRef.current.get(id) === viewFolder;
+                const hereCount = chatWhole || !viewFolder || viewFolder === 'all' ? undefined
+                  : isCovered(viewFolder, tickedFolders) ? itemCount - selectionScope.excludedItemIds.filter(inView).length
+                  : [...selectedItems].filter(inView).length;
                 const partial = !covered && (selectedItems.size > 0 || folderTicked);
                 return (
                   <div className="item-list-header">
@@ -8954,7 +8889,7 @@ export default function Recovery() {
                           // return zero rows due to backend folderPath
                           // indexing nuances and would otherwise leave
                           // the count stuck at 0.
-                          if (activeContentType === 'chats') setThreadChatId(null);
+                          if (activeContentType === 'chats') setThreadChatId(want && selectedChatId ? selectedChatId : null);
                           if (want) setSelectedItems(new Set(recoveryItems.map(i => i.id)));
                           else setSelectedItems(new Set());
 
@@ -8996,7 +8931,7 @@ export default function Recovery() {
                     <span className="item-count">
                       {itemsLoading
                         ? 'Loading…'
-                        : selectionLabel({ selected: selectedItems.size, total: itemCount, pending: selectionPending })
+                        : selectionLabel({ selected: chatWhole ? itemCount : selectionScope.count, total: itemCount, here: hereCount, pending: selectionPending })
                           ?? `Showing ${recoveryItems.length.toLocaleString()} of ${itemCount.toLocaleString()}`}
                     </span>
                     {/* Pagination replaced by infinite scroll — scroll the
@@ -9269,20 +9204,14 @@ export default function Recovery() {
                         // the folder, merging into
                         // selectedItems. Root / Recent has no
                         // folder context, so visible-page only.
-                        const isFolderContext =
-                          !!selectedFolder
-                          && selectedFolder !== 'all'
-                          && selectedFolder !== '/';
-                        if (isFolderContext) {
-                          const inSet = oneDriveFolderSelected.has(selectedFolder);
-                          if (checked !== inSet) handleOneDriveFolderCheck(selectedFolder);
-                        }
+                        if (oneDriveView === 'recent') return;
+                        const folder = !selectedFolder || selectedFolder === 'all' ? '/' : selectedFolder;
+                        const inSet = oneDriveFolderSelected.has(folder);
+                        if (checked !== inSet) handleOneDriveFolderCheck(folder);
                       }}
                       allChecked={
-                        (!!selectedFolder
-                          && selectedFolder !== 'all'
-                          && selectedFolder !== '/'
-                          && oneDriveFolderSelected.has(selectedFolder))
+                        (oneDriveView !== 'recent' && folderExcludedIds.size === 0
+                          && isCovered(!selectedFolder || selectedFolder === 'all' ? '/' : selectedFolder, oneDriveFolderSelected))
                         || (recoveryItems.length > 0 && recoveryItems.every(i => selectedItems.has(i.id)))
                       }
                       // Same honesty rule as the mail header
@@ -9293,7 +9222,7 @@ export default function Recovery() {
                         && !(recoveryItems.length > 0 && recoveryItems.every(i => selectedItems.has(i.id)))
                       }
                       onFolderCheck={handleOneDriveFolderCheck}
-                      folderBusy={oneDriveFolderBusy}
+                      folderBusy={NO_FOLDERS}
                       folderSelected={oneDriveFolderSelected}
                       snapshotId={selectedSnapshotId}
                       sort={oneDriveSort}
@@ -9586,7 +9515,7 @@ export default function Recovery() {
               onRecover={handleRecover}
               // Mid folder-tick the size is partial: no count, actions wait (OneDrive
               // sends item ids only, so acting now would export part of the folder).
-              selectedCount={selectionPending.length ? 0 : selectedItems.size}
+              selectedCount={selectionPending.length ? 0 : selectionScope.count}
               downloadError={inlineDownloadError || downloadError}
               downloadDisabled={inlineDownloadRunning || selectionPending.length > 0}
               recoverDisabled={toolbarIsChat || groupMailTab || selectionPending.length > 0}
@@ -9983,25 +9912,53 @@ export default function Recovery() {
         // ticked (a later select-all / folder re-tick wins over an old
         // un-tick — the resolver subtracts exclusions from the union, so
         // an id in both lists would be dropped).
-        const folderExclusions = Array.from(folderExcludedIds).filter(id => !selectedItems.has(id));
+        const folderExclusions = selectionScope.excludedItemIds.filter(id => !selectedItems.has(id));
+        // Restore / download read the open tab's OWN backup (Mail, Contacts, Calendar, Archive… are
+        // separate child resources of a user), as the Online Archive always did. selectedSnapshotId can be
+        // a sibling's (Adele's view sat on her Calendar backup while Mail was still running), and the
+        // restore worker only reads that snapshot's resource: a ticked mail folder resolved to nothing.
+        const tabSnapshotId = contentSnapshots?.byContent?.[(archiveSelected ? 'archive' : activeContentType) as ContentTab]?.snapshotId;
+        const actionSnapshotIds = tabSnapshotId ? [tabSnapshotId] : (selectedSnapshotId ? [selectedSnapshotId] : []);
         let restoreFolderPaths: string[] | undefined;
-        if (archiveSelected && archiveFolderChecked.size > 0) restoreFolderPaths = Array.from(archiveFolderChecked);
+        // Ids under a ticked folder travel as that folder's path, never one by one.
+        if (siteFolderSelected.size > 0) restoreFolderPaths = selectionScope.folderPaths;
+        else if (archiveSelected && archiveFolderChecked.size > 0) restoreFolderPaths = selectionScope.folderPaths;
         else if (calendarFolderScope) restoreFolderPaths = calendarFolderScope;
-        else if (activeContentType !== 'chats' && genericFolderSelected.size > 0) restoreFolderPaths = Array.from(genericFolderSelected);
+        else if (activeContentType === 'onedrive' && oneDriveFolderSelected.size > 0) restoreFolderPaths = selectionScope.folderPaths;
+        else if (activeContentType !== 'chats' && genericFolderSelected.size > 0) restoreFolderPaths = selectionScope.folderPaths;
+        // Sending the ticked folders as paths: only rows picked outside them go as ids. Any other scope
+        // (calendar filter, chats, plain picks) keeps today's id list.
+        const pickedIds = restoreFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : Array.from(selectedItems);
+        const downloadFolderPaths: string[] | undefined =
+        // Online Archive: export every item in the TICKED folders
+        // (folder-level PST). Navigation (archiveFolder) no longer
+        // scopes the export, so navigating a folder to tick individual
+        // items gives item-level PST instead.
+        siteFolderSelected.size > 0 || (archiveSelected && archiveFolderChecked.size > 0)
+          ? selectionScope.folderPaths
+          : calendarFolderScope
+          ? calendarFolderScope
+          // Same explicit-ticks rule as calendarFolderScope: N
+          // ticked events + a ticked calendar filter must export
+          // the N events, not the whole calendar (the PST path
+          // drops itemIds when folderPaths is present, the ZIP
+          // path unions them — both would return the calendar).
+          : activeContentType === 'calendar' && !calendarTicksExplicit && selectedCalendarPaths.length > 0
+          ? selectedCalendarPaths
+          : activeContentType === 'onedrive' && oneDriveFolderSelected.size > 0
+          ? selectionScope.folderPaths
+          : activeContentType !== 'chats' && genericFolderSelected.size > 0
+          ? selectionScope.folderPaths
+          : undefined;
+        const downloadIds = downloadFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : Array.from(selectedItems);
 
         return (
           <>
             <RestoreModal
               isOpen={restoreModalOpen}
               onClose={() => setRestoreModalOpen(false)}
-              itemIds={Array.from(selectedItems)}
-              snapshotIds={
-                // Online Archive selected → restore from the archive CHILD
-                // snapshot (its items are ARCHIVE_ITEM), not the primary.
-                archiveSelected && contentSnapshots?.byContent?.archive?.snapshotId
-                  ? [contentSnapshots.byContent.archive.snapshotId]
-                  : (selectedSnapshotId ? [selectedSnapshotId] : [])
-              }
+              itemIds={pickedIds}
+              snapshotIds={actionSnapshotIds}
               isArchive={archiveSelected}
               itemName={restoreItemName}
               itemType={restoreItemType}
@@ -10014,45 +9971,20 @@ export default function Recovery() {
             <DownloadModal
               isOpen={downloadModalOpen}
               onClose={() => setDownloadModalOpen(false)}
-              itemIds={Array.from(selectedItems)}
-              snapshotIds={
-                // Online Archive selected → export from the archive CHILD
-                // snapshot (its items are ARCHIVE_ITEM), not the primary.
-                archiveSelected && contentSnapshots?.byContent?.archive?.snapshotId
-                  ? [contentSnapshots.byContent.archive.snapshotId]
-                  : (selectedSnapshotId ? [selectedSnapshotId] : [])
-              }
+              itemIds={downloadIds}
+              snapshotIds={actionSnapshotIds}
               isArchive={archiveSelected}
               // Folder-scoped calendar selections put nothing in
               // selectedItems, so fall back to the scope's real size —
               // otherwise the modal would claim "0 events".
-              selectedCount={(threadChatId ? folders.find(folder => folder.chatId === threadChatId)?.count : 0) || selectedItems.size || (
+              selectedCount={(threadChatId ? folders.find(folder => folder.chatId === threadChatId)?.count : 0) || selectionScope.count || (
                 activeContentType === 'calendar' && calendarFilterActive
                   ? calendarScope.count
                   : 0
               )}
               contentType={effectiveContentType}
               preserveTree={oneDriveFolderSelected.size > 0 || genericFolderSelected.size > 0}
-              folderPaths={
-                // Online Archive: export every item in the TICKED folders
-                // (folder-level PST). Navigation (archiveFolder) no longer
-                // scopes the export, so navigating a folder to tick individual
-                // items gives item-level PST instead.
-                archiveSelected && archiveFolderChecked.size > 0
-                  ? Array.from(archiveFolderChecked)
-                  : calendarFolderScope
-                  ? calendarFolderScope
-                  // Same explicit-ticks rule as calendarFolderScope: N
-                  // ticked events + a ticked calendar filter must export
-                  // the N events, not the whole calendar (the PST path
-                  // drops itemIds when folderPaths is present, the ZIP
-                  // path unions them — both would return the calendar).
-                  : activeContentType === 'calendar' && !calendarTicksExplicit && selectedCalendarPaths.length > 0
-                  ? selectedCalendarPaths
-                  : activeContentType !== 'chats' && genericFolderSelected.size > 0
-                  ? Array.from(genericFolderSelected)
-                  : undefined
-              }
+              folderPaths={downloadFolderPaths}
               excludedItemIds={folderExclusions.length > 0 ? folderExclusions : undefined}
               snapshotDate={
                 contentSnapshots?.byContent[activeContentType as ContentTab]?.createdAt

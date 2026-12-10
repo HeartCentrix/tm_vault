@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { folderScope, isCovered, withParentFolders } from './folderSelection';
+
+// TM-scale folders (a 317k-message shared inbox) must never be enumerated in the browser: a folder tick is
+// sent as its path and the server expands it (with subfolders); only hand-picked rows travel as ids.
+const folders = [
+  { path: '/Inbox', count: 900 }, { path: '/Inbox/Projects', count: 100 },
+  { path: '/Inbox-Old', count: 5 }, { path: '/Sent Items', count: 300 },
+];
+const at: Record<string, string> = { a: '/Inbox', b: '/Inbox/Projects', s: '/Sent Items', o: '/Inbox-Old' };
+
+describe('folderScope', () => {
+  it('a ticked folder is one path, counted with its subfolders, and its rows are not sent as ids', () => {
+    const scope = folderScope({ ticked: ['/Inbox'], selectedIds: ['a', 'b'], folderOf: id => at[id], excluded: [], folders });
+    expect(scope).toEqual({ folderPaths: ['/Inbox'], itemIds: [], excludedItemIds: [], count: 1000 });
+  });
+  it('rows picked outside ticked folders stay ids and add to the count; a same-prefix sibling is not covered', () => {
+    const scope = folderScope({ ticked: ['/Inbox'], selectedIds: ['a', 's', 'o'], folderOf: id => at[id], excluded: [], folders });
+    expect(scope.itemIds.sort()).toEqual(['o', 's']);
+    expect(scope.count).toBe(1002);
+  });
+  it('rows unticked inside a ticked folder are exclusions and come off the count', () => {
+    const scope = folderScope({ ticked: ['/Inbox'], selectedIds: [], folderOf: id => at[id], excluded: ['b', 's'], folders });
+    expect(scope.excludedItemIds).toEqual(['b']);
+    expect(scope.count).toBe(999);
+  });
+  it('a folder ticked inside another ticked folder is not sent or counted twice', () => {
+    const scope = folderScope({ ticked: ['/Inbox/Projects', '/Inbox'], selectedIds: [], folderOf: id => at[id], excluded: [], folders });
+    expect(scope.folderPaths).toEqual(['/Inbox']);
+    expect(scope.count).toBe(1000);
+  });
+  it('nothing ticked: plain ids, counted one by one', () => {
+    expect(folderScope({ ticked: [], selectedIds: ['a', 's'], folderOf: id => at[id], excluded: [], folders }))
+      .toEqual({ folderPaths: [], itemIds: ['a', 's'], excludedItemIds: [], count: 2 });
+  });
+});
+
+describe('isCovered', () => {
+  it('matches the folder and its subfolders only', () => {
+    expect(isCovered('/Inbox/Projects', ['/Inbox'])).toBe(true);
+    expect(isCovered('/Inbox', ['/Inbox'])).toBe(true);
+    expect(isCovered('/Inbox-Old', ['/Inbox'])).toBe(false);
+    expect(isCovered(undefined, ['/Inbox'])).toBe(false);
+  });
+});
+
+// tmv-a 2026-12-10: the shared mailbox's restore-test folders hold mail only in their leaf "Inbox"; the
+// tree listed just those leaves, so it read as a column of nested "Inbox" rows under TMV-LOAD.
+describe('withParentFolders', () => {
+  it('adds every missing parent of a listed folder, counted with what is under it', () => {
+    const out = withParentFolders([
+      { path: '/TMV-LOAD', count: 200592 },
+      { path: '/TMV-FOLDER 1/TMV-RC 0744/Inbox', count: 20 },
+      { path: '/TMV-FOLDER 1/TMV-RC 0744/TMV-RC 0656/Inbox', count: 20 },
+    ]);
+    const byPath = Object.fromEntries(out.map(f => [f.path, f.count]));
+    expect(byPath).toEqual({
+      '/TMV-LOAD': 200592,
+      '/TMV-FOLDER 1': 40, '/TMV-FOLDER 1/TMV-RC 0744': 40, '/TMV-FOLDER 1/TMV-RC 0744/TMV-RC 0656': 20,
+      '/TMV-FOLDER 1/TMV-RC 0744/Inbox': 20, '/TMV-FOLDER 1/TMV-RC 0744/TMV-RC 0656/Inbox': 20,
+    });
+  });
+  it('leaves a complete list and paths without a leading slash alone', () => {
+    const list = [{ path: 'Contacts', count: 3 }, { path: 'Contacts/Work', count: 2 }];
+    expect(withParentFolders(list)).toEqual(list);
+  });
+});

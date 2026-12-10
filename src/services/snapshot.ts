@@ -369,9 +369,16 @@ export const SnapshotService = {
    *  (Power BI workspaces today; SharePoint sites, Azure workloads, etc.
    *  can share the same render path). No item_type filter — whatever was
    *  backed up shows up. */
-  async listSnapshotFiles(snapshotId: string, page = 1, size = 200, search?: string): Promise<SnapshotItemListResponse> {
+  async listSnapshotFiles(
+    snapshotId: string, page = 1, size = 200, search?: string,
+    opts: { folder?: string; recursive?: boolean; itemType?: string } = {},
+  ): Promise<SnapshotItemListResponse> {
     let url = `${API.SNAPSHOTS.DETAIL(snapshotId)}/files?page=${page}&size=${size}`;
     if (search && search.trim()) url += `&search=${encodeURIComponent(search.trim())}`;
+    // One folder (or, recursive, everything under it) / one item type — the SharePoint view pages a
+    // single folder instead of holding the whole site.
+    if (opts.folder !== undefined) url += `&folder=${encodeURIComponent(opts.folder)}${opts.recursive ? '&recursive=true' : ''}`;
+    if (opts.itemType) url += `&item_type=${encodeURIComponent(opts.itemType)}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
     if (!res.ok) throw new Error('Failed to fetch snapshot files');
     const data = await res.json();

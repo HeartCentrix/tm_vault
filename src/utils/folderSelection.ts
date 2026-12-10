@@ -1,0 +1,56 @@
+// Recovery selection at any scale. A ticked folder is sent as its PATH: the server expands it, subfolders
+// included, in one indexed query (shared/folder_resolver.py), so a 300k-item folder never travels to the
+// browser or back as ids. Only rows picked one by one are ids; rows unticked inside a ticked folder are
+// exclusions. The count comes from the folder counts the server already returns.
+
+/** `path` is the folder or under it (`/A` covers `/A/B`, never `/A-2`). */
+export function isCovered(path: string | undefined, ticked: Iterable<string>): boolean {
+  if (path === undefined) return false;
+  for (const t of ticked) {
+    if (path === t || path.startsWith(t.replace(/\/+$/, '') + '/')) return true;
+  }
+  return false;
+}
+
+export interface FolderScope {
+  folderPaths: string[];
+  itemIds: string[];
+  excludedItemIds: string[];
+  count: number;
+}
+
+export function folderScope(args: {
+  ticked: Iterable<string>;
+  selectedIds: Iterable<string>;
+  /** Folder of a row the user has seen (undefined: never loaded, so never under a folder tick). */
+  folderOf: (id: string) => string | undefined;
+  excluded: Iterable<string>;
+  /** Item count per stored folder path (not rolled up). */
+  folders: Array<{ path: string; count?: number }>;
+}): FolderScope {
+  const ticked = [...args.ticked];
+  // A folder ticked inside another ticked folder adds nothing.
+  const roots = ticked.filter(t => !ticked.some(o => o !== t && isCovered(t, [o])));
+  const covered = (id: string) => isCovered(args.folderOf(id), roots);
+  const itemIds = [...args.selectedIds].filter(id => !covered(id));
+  const excludedItemIds = [...args.excluded].filter(covered);
+  const inFolders = args.folders.reduce((n, f) => n + (isCovered(f.path, roots) ? f.count ?? 0 : 0), 0);
+  return { folderPaths: roots, itemIds, excludedItemIds, count: inFolders + itemIds.length - excludedItemIds.length };
+}
+
+/** A folder list holds only folders with items of their own; give every listed folder its missing parents
+ *  (counted with everything listed under them) so a tree shows `/A/B/Inbox` under `A` and `B`, not as a
+ *  bare "Inbox" indented under whatever row came before. */
+export function withParentFolders<F extends { path: string; count: number }>(folders: F[]): F[] {
+  const known = new Set(folders.map(f => f.path));
+  const added = new Map<string, number>();
+  for (const f of folders) {
+    const parts = f.path.split('/');
+    for (let i = parts.length - 1; i >= 1; i--) {
+      const parent = parts.slice(0, i).join('/');
+      if (!parent || known.has(parent)) continue;
+      added.set(parent, (added.get(parent) ?? 0) + f.count);
+    }
+  }
+  return [...folders, ...[...added].map(([path, count]) => ({ path, count }) as F)];
+}
