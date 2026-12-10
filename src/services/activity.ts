@@ -54,6 +54,23 @@ export interface ActivityItem {
   unavailable_attachment_count?: number;
 }
 
+export interface ArchiveGaps {
+  items: { kind: string; count: number; top_paths: { path: string; count: number }[] }[];
+  folders: { kind: string; status: string | null; count: number; paths: string[] }[];
+}
+
+export interface ChatGap { chatId: string; name?: string | null; reason?: string | null }
+
+export interface ChatGaps {
+  incompleteCount: number;
+  incomplete: ChatGap[];
+  incompleteTotal: number;
+  inaccessible: ChatGap[];
+  inaccessibleTotal: number;
+  exportFallback: ChatGap[];
+  exportFallbackTotal: number;
+}
+
 export interface BatchChildResource {
   resourceId: string;
   displayName: string;
@@ -78,6 +95,12 @@ export interface BatchChildResource {
   licenseHint?: string | null;
   // Why the resource ended PARTIAL or FAILED (snapshot failure reason); set only then.
   reason?: string;
+  // The breakdown behind `reason` (PARTIAL/FAILED only): archive gaps per kind with top folders,
+  // and chats with their own reason (lists capped server-side; *Total = full length).
+  archiveGaps?: ArchiveGaps;
+  chatGaps?: ChatGaps;
+  // Mail: attachments given up on, by why (bodies are stored; any status).
+  attachmentsSkipped?: Record<string, number>;
   // No earlier settled backup of this resource: everything was read (Full). Set only with a snapshot.
   firstBackup?: boolean;
   // USER_CHATS: the worker finished listing the user's chats.

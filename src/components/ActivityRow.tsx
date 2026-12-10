@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { fetchBatchChildren } from '../services/activity';
-import type { ActivityItem, BatchChildResource, BatchChildren } from '../services/activity';
+import type { ActivityItem, BatchChildResource, BatchChildren, ChatGap } from '../services/activity';
 import { shouldShowRetry } from '../utils/retryEligibility';
 import { statusGlyph, rollupParentStatus } from '../utils/activityGlyphs';
 import { copyWorkProgress } from '../utils/copyWorkProgress';
 import { unavailableAttachmentCount, unavailableAttachmentNote } from '../utils/unavailableAttachments';
-import { backupTag, runTag, countLabel, bytesLabel } from '../utils/activityLabels';
+import { backupTag, runTag, countLabel, bytesLabel, affectedLabel, gapKindLabel, attachmentsSkippedLabel } from '../utils/activityLabels';
 
 interface Props {
   item: ActivityItem;
@@ -59,12 +59,95 @@ function BackupTag({ tag }: { tag: string | null }) {
 }
 
 function ResourceReason({ resource }: { resource: BatchChildResource }) {
-  if (!resource.reason || (resource.status !== 'PARTIAL' && resource.status !== 'FAILED')) return null;
+  const issue = !!resource.reason && (resource.status === 'PARTIAL' || resource.status === 'FAILED');
+  const skipped = attachmentsSkippedLabel(resource.attachmentsSkipped);
+  if (!issue && !skipped) return null;
   const failed = resource.status === 'FAILED';
+  const affected = issue ? affectedLabel(resource) : null;
   return (
-    <div className={`mini-reason ${failed ? 'is-failed' : 'is-partial'}`}>
-      {failed ? 'Failed' : 'Partial'}: {resource.reason}
-    </div>
+    <>
+      {issue && (
+        <div className={`mini-reason ${failed ? 'is-failed' : 'is-partial'}`}>
+          <span className="mini-reason-label">{failed ? 'Failed' : 'Partial'}{affected && ` (${affected})`}</span>: {resource.reason}
+        </div>
+      )}
+      {issue && <GapDetails resource={resource} />}
+      {skipped && <div className="mini-reason is-note">{skipped}</div>}
+    </>
+  );
+}
+
+const chatLabel = (c: ChatGap) => c.name || c.chatId;
+const pathLabel = (p: string) => p || '(root)';
+const shown = (rows: unknown[], total: number) => (total > rows.length ? ` (showing ${rows.length} of ${total.toLocaleString()})` : '');
+
+/** Per-folder and per-chat breakdown behind a Partial/Failed reason (TM: a reason per chat and per folder). */
+function GapDetails({ resource }: { resource: BatchChildResource }) {
+  const archive = resource.archiveGaps;
+  const chats = resource.chatGaps;
+  if (!archive && !chats) return null;
+  return (
+    <details className="mini-gaps">
+      <summary>Show details</summary>
+      {!!archive?.items.length && (
+        <table className="mini-gap-table">
+          <caption>Items not backed up</caption>
+          <thead><tr><th scope="col">Reason</th><th scope="col" className="num">Items</th><th scope="col">Top folders</th></tr></thead>
+          <tbody>
+            {archive.items.map((g) => (
+              <tr key={g.kind}>
+                <td title={g.kind}>{gapKindLabel(g.kind)}</td>
+                <td className="num">{g.count.toLocaleString()}</td>
+                <td>{g.top_paths.map((p) => `${pathLabel(p.path)} (${p.count.toLocaleString()})`).join(', ') || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!!archive?.folders.length && (
+        <table className="mini-gap-table">
+          <caption>Folders not fully read</caption>
+          <thead><tr><th scope="col">Reason</th><th scope="col" className="num">Folders</th><th scope="col">Examples</th></tr></thead>
+          <tbody>
+            {archive.folders.map((g) => (
+              <tr key={`${g.kind}-${g.status ?? ''}`}>
+                <td title={g.kind}>{gapKindLabel(g.kind, g.status)}</td>
+                <td className="num">{g.count.toLocaleString()}</td>
+                <td>{g.paths.map(pathLabel).join(', ') || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!!chats?.incomplete.length && (
+        <table className="mini-gap-table">
+          <caption>Incomplete chats{shown(chats.incomplete, chats.incompleteTotal)}</caption>
+          <thead><tr><th scope="col">Chat</th><th scope="col">Reason</th></tr></thead>
+          <tbody>
+            {chats.incomplete.map((c) => (
+              <tr key={c.chatId}><td title={c.chatId}>{chatLabel(c)}</td><td>{c.reason || '—'}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!!chats?.inaccessible.length && (
+        <table className="mini-gap-table">
+          <caption>Chats Microsoft refused, not in the backup{shown(chats.inaccessible, chats.inaccessibleTotal)}</caption>
+          <thead><tr><th scope="col">Chat</th><th scope="col">Reason</th></tr></thead>
+          <tbody>
+            {chats.inaccessible.map((c) => (
+              <tr key={c.chatId}><td title={c.chatId}>{chatLabel(c)}</td><td>{c.reason || '—'}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!!chats?.exportFallback.length && (
+        <p className="mini-gap-note">
+          Read from the user&apos;s Teams export (Microsoft refused the direct read){shown(chats.exportFallback, chats.exportFallbackTotal)}:{' '}
+          {chats.exportFallback.map(chatLabel).join(', ')}
+        </p>
+      )}
+    </details>
   );
 }
 

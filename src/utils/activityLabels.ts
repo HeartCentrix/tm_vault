@@ -49,3 +49,40 @@ export function bytesLabel(r: Row, fmt: (n: number) => string): string {
   if (r.bytesAdded == null || r.bytesAdded <= 0) return '—';
   return `${backupTag(r) === 'Incremental' ? '+' : ''}${fmt(r.bytesAdded)}`;
 }
+
+const n = (v: number) => v.toLocaleString();
+const plural = (v: number, word: string) => `${n(v)} ${word}${v === 1 ? '' : 's'}`;
+
+/** How many items/folders/chats a PARTIAL or FAILED row left out, for next to its label. */
+export function affectedLabel(r: Row): string | null {
+  const parts: string[] = [];
+  const items = (r.archiveGaps?.items ?? []).reduce((t, g) => t + g.count, 0);
+  const folders = (r.archiveGaps?.folders ?? []).reduce((t, g) => t + g.count, 0);
+  if (items) parts.push(plural(items, 'item'));
+  if (folders) parts.push(plural(folders, 'folder'));
+  if (r.chatGaps?.incompleteCount) parts.push(plural(r.chatGaps.incompleteCount, 'chat'));
+  return parts.length ? `${parts.join(', ')} affected` : null;
+}
+
+const KIND_LABEL: Record<string, string> = {
+  no_receipt: 'Not stored',
+  source_changed: 'Changed during backup',
+  count_reconciliation_pending: 'Item count not confirmed',
+  count_metadata_unavailable: 'Microsoft gave no item count',
+  required_folder_not_covered: 'Required folder not backed up',
+};
+
+/** identity_conflict → "Identity conflict"; known kinds get plainer words. */
+export function gapKindLabel(kind: string, status?: string | null): string {
+  if (status) return `HTTP ${status}`;
+  const words = KIND_LABEL[kind] ?? kind.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** {message_gone: 3} → "3 attachments skipped (Message gone 3)". */
+export function attachmentsSkippedLabel(skipped?: Record<string, number>): string | null {
+  const entries = Object.entries(skipped ?? {}).filter(([, v]) => v > 0);
+  if (!entries.length) return null;
+  const total = entries.reduce((t, [, v]) => t + v, 0);
+  return `${plural(total, 'attachment')} skipped (${entries.map(([k, v]) => `${gapKindLabel(k)} ${n(v)}`).join(', ')})`;
+}

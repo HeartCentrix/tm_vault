@@ -989,6 +989,48 @@
 }
 .mini-reason.is-partial { color: #b45309; }
 .mini-reason.is-failed  { color: #b91c1c; }
+.mini-reason.is-note    { color: #6b7280; }
+.mini-reason-label      { font-weight: 600; }
+
+/* Per-folder / per-chat breakdown behind a Partial or Failed reason. */
+.mini-gaps {
+  padding: 0 0 6px 56px;
+  font-size: 12px;
+  color: #374151;
+}
+.mini-gaps > summary {
+  cursor: pointer;
+  color: #6b7280;
+  width: fit-content;
+  padding: 2px 0;
+}
+.mini-gaps > summary:hover { color: #2563eb; text-decoration: underline; }
+.mini-gaps > summary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 2px; }
+.mini-gap-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.mini-gap-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 2px;
+}
+.mini-gap-table th {
+  text-align: left;
+  font-weight: 500;
+  color: #6b7280;
+}
+.mini-gap-table th,
+.mini-gap-table td {
+  padding: 2px 12px 2px 0;
+  vertical-align: top;
+  border-bottom: 1px solid #f3f4f6;
+  overflow-wrap: anywhere;
+}
+.mini-gap-table .num { text-align: right; white-space: nowrap; }
+.mini-gap-note { margin: 6px 0 0; overflow-wrap: anywhere; }
 
 .mini-glyph {
   font-size: 13px;

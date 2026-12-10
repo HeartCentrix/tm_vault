@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { backupTag, runTag, countLabel, bytesLabel } from './activityLabels';
+import { backupTag, runTag, countLabel, bytesLabel, affectedLabel, gapKindLabel, attachmentsSkippedLabel } from './activityLabels';
 
 const fmt = (n: number) => `${n} B`;
 
@@ -89,5 +89,32 @@ describe('no-change incrementals', () => {
     expect(countLabel({ ...done, type: 'USER_MAIL', firstBackup: true })).toBe('0');
     expect(countLabel({ ...done, type: 'USER_CHATS', status: 'IN_PROGRESS', chatListDone: true })).toBe('0 backed up so far');
     expect(countLabel({ ...done, type: 'USER_MAIL', status: 'PARTIAL' })).toBe('0');
+  });
+});
+
+describe('partial breakdown labels', () => {
+  it('sums archive item and folder gaps and incomplete chats', () => {
+    expect(affectedLabel({
+      archiveGaps: {
+        items: [{ kind: 'identity_conflict', count: 214880, top_paths: [] }, { kind: 'no_receipt', count: 1, top_paths: [] }],
+        folders: [{ kind: 'count_shortfall', status: null, count: 18, paths: [] }, { kind: 'x', status: '404', count: 6, paths: [] }],
+      },
+    })).toBe(`${(214881).toLocaleString()} items, 24 folders affected`);
+    expect(affectedLabel({ chatGaps: { incompleteCount: 1, incomplete: [], incompleteTotal: 1, inaccessible: [],
+      inaccessibleTotal: 0, exportFallback: [], exportFallbackTotal: 0 } })).toBe('1 chat affected');
+    expect(affectedLabel({ status: 'PARTIAL' })).toBeNull();
+  });
+
+  it('names gap kinds and HTTP statuses', () => {
+    expect(gapKindLabel('identity_conflict')).toBe('Identity conflict');
+    expect(gapKindLabel('no_receipt')).toBe('Not stored');
+    expect(gapKindLabel('folder_unreadable', '404')).toBe('HTTP 404');
+  });
+
+  it('totals skipped mail attachments by reason', () => {
+    expect(attachmentsSkippedLabel({ message_gone: 3, attachment_list_empty: 1 }))
+      .toBe('4 attachments skipped (Message gone 3, Attachment list empty 1)');
+    expect(attachmentsSkippedLabel({})).toBeNull();
+    expect(attachmentsSkippedLabel(undefined)).toBeNull();
   });
 });

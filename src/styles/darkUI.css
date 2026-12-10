@@ -3236,6 +3236,18 @@
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-reason.is-failed {
   color: #f87171 !important;
 }
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-reason.is-note,
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gaps > summary,
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gap-table th {
+  color: var(--tm-body) !important;
+}
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gaps {
+  color: var(--tm-text) !important;
+}
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gap-table th,
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gap-table td {
+  border-color: var(--tm-border) !important;
+}
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-tree,
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-show-more {
   border-color: var(--tm-border) !important;
