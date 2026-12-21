@@ -16,7 +16,7 @@ function visit(key) {
 visit('index.html');
 const routes = [
   'Activity', 'Configuration', 'Docs', 'GlobalSearch', 'Health', 'Overview',
-  'Protection', 'Settings', 'SettingsStorage/index', 'Tenants',
+  'Protection', 'Recovery', 'Settings', 'SettingsStorage/index', 'Tenants',
 ];
 for (const page of routes) {
   const key = `src/pages/${page}.tsx`;
