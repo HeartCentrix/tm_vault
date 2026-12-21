@@ -108,3 +108,13 @@ describe('Activity unavailable attachments', () => {
     expect(render(exportRow)).not.toContain('unavailable attachment');
   });
 });
+
+it('shows export expiry separately from the original outcome', () => {
+  const row = { ...item, operation: 'EXPORT', exportExpiresAt: '2026-01-02T00:00:00+00:00' };
+  const expired = render({ ...row, exportExpired: true });
+  expect(expired).toContain('Export expired');
+  expect(expired).toContain('Completed');
+  expect(expired).toContain('data-status="Done"');
+  expect(render({ ...row, exportExpired: false })).toContain('Download expires');
+  expect(render(item)).not.toContain('expires');
+});

@@ -9,7 +9,7 @@
 // fetch() here is authenticated automatically.
 //
 // Caveat: closing the browser TAB stops the JS, so the auto-download can't fire
-// then — the job still finishes server-side and is re-downloadable from Activity.
+// then. Activity still reports the server outcome and the download deadline.
 import { API } from '../config/api';
 import { unavailableAttachmentCount } from '../utils/unavailableAttachments';
 
@@ -96,6 +96,7 @@ function downloadError(status: number) {
     case 401: return 'Sign in again to download the export.';
     case 403: return 'You do not have permission to download this export.';
     case 404: return 'Export file unavailable. Create a new export.';
+    case 410: return 'Export expired. Create a new export.';
     case 422: return 'Export produced no file. Check Activity for failed items.';
     case 200: return 'Unexpected download response. Check your session and try again.';
     default: return 'Download failed. Check your connection and try again.';
@@ -178,6 +179,10 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
     if (job.status === 'COMPLETED' || job.status === 'PARTIAL') {
       if (!exportJobs.canDownload(jobId)) {
         finishedDuringCancel(jobId);
+        return;
+      }
+      if (job.exportExpired) {
+        set(jobId, { status: 'failed', error: downloadError(410), retryable: false });
         return;
       }
       return deliver(jobId, {

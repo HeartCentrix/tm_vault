@@ -299,6 +299,15 @@ export function ActivityRow({
                 ⚠ {warnings!.partial || 0} partial · {warnings!.failed || 0} failed
               </span>
             )}
+            {item.exportExpired ? (
+              <span className="activity-row-warning-chip" role="note">
+                Export expired. Create a new export.
+              </span>
+            ) : item.exportExpiresAt && (
+              <span className="activity-row-skip-chip" role="note">
+                Download expires {formatDate(item.exportExpiresAt)}
+              </span>
+            )}
             {unavailableNote && (
               <span className="activity-row-warning-chip" role="note" title={unavailableNote}>
                 ⚠ {unavailableNote}

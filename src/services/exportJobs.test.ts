@@ -250,3 +250,23 @@ describe('failed downloads', () => {
     expect(exportJobs.getSnapshot().find(j => j.id === 'chat')).toMatchObject({ status: 'failed', retryable: true });
   });
 });
+
+describe('export expiry', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.resetModules(); });
+
+  it.each([true, false])('never retries expired exports (known at status time %s)', async known => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ status: 'PARTIAL', exportExpired: known }))
+      .mockResolvedValueOnce(new Response(null, { status: 410 }));
+    vi.stubGlobal('fetch', fetcher);
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.start('expired', 'Zip', 'expired.zip', 1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    const job = exportJobs.getSnapshot().find(j => j.id === 'expired');
+    expect(job?.status).toBe('failed');
+    expect(job?.error).toMatch(/expired.*new export/i);
+    expect(job?.retryable).toBeFalsy();
+    await exportJobs.retryDownload('expired');
+    expect(fetcher).toHaveBeenCalledTimes(known ? 1 : 2);
+  });
+});

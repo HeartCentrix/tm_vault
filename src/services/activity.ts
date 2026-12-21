@@ -22,6 +22,8 @@ export interface ProviderWorkSummary {
 }
 
 export interface ActivityItem {
+  exportExpired?: boolean;
+  exportExpiresAt?: string;
   id: string;
   jobIds?: string[];
   start_time: string;

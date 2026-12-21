@@ -42,3 +42,16 @@ it('uses the chat worker error event without starting another status loop', asyn
   expect(fetcher).not.toHaveBeenCalled();
   expect(onError).toHaveBeenCalledWith({ code: 'EXPORT_FAILED' });
 });
+
+it.each(['fallback', 'event'])('reports chat expiry through %s', async transport => {
+  const { source, onError, onComplete } = subscribe();
+  if (transport === 'fallback') {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 'COMPLETED', exportExpired: true })));
+    source.dispatchEvent(new Event('error'));
+    await vi.advanceTimersByTimeAsync(4000);
+  } else {
+    source.dispatchEvent(new MessageEvent('error', { data: '{"code":"EXPORT_EXPIRED"}' }));
+  }
+  expect(onComplete).not.toHaveBeenCalled();
+  expect(onError).toHaveBeenCalledWith({ code: expect.stringMatching(/expired.*new export/i) });
+});

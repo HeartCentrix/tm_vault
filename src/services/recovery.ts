@@ -293,7 +293,7 @@ export const RecoveryService = {
     };
     const fail = (code: string) => {
       stop();
-      cb.onError({ code });
+      cb.onError({ code: code === 'EXPORT_EXPIRED' ? 'Export expired. Create a new export.' : code });
     };
     const cancelled = () => {
       if (signal.aborted) return;
@@ -315,6 +315,7 @@ export const RecoveryService = {
         if (response.ok) {
           const body = await response.json();
           if (signal.aborted) return;
+          if (body.exportExpired) return fail('EXPORT_EXPIRED');
           if (body.status === 'COMPLETED') return complete(body.download);
           if (body.status === 'CANCELLED') return cancelled();
           if (body.status === 'FAILED') return fail(body.error?.code || 'Chat export failed.');
