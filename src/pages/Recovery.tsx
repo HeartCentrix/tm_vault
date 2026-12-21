@@ -1,3 +1,4 @@
+import { toggleSelection } from '../utils/toggleSelection';
 import { graphDueDate, tableValue } from '../services/snapshotValues';
 import type { GraphAttachment, MessageReference, GraphRecord, Recipient, Mention, Attendee, SystemEvent, Subsite, DatabaseConfig, TableRow, SnapshotMetadata } from '../services/snapshotTypes';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -9473,11 +9474,7 @@ export default function Recovery() {
                 (a, b) => unpinned(a[1]) - unpinned(b[1]) || (a[1][0].name || '').localeCompare(b[1][0].name || ''),
               );
 
-              const toggle = (k: string) => setExpandedIdentities(prev => {
-                const next = new Set(prev);
-                next.has(k) ? next.delete(k) : next.add(k);
-                return next;
-              });
+              const toggle = (k: string) => setExpandedIdentities(prev => toggleSelection(prev, k));
 
               // AFI-style identity flattening. A single user identity
               // (Amit Mishra) is materialised in the DB as one ENTRA_USER

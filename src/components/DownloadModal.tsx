@@ -1,3 +1,4 @@
+import { toggleSelection } from '../utils/toggleSelection';
 import { chatExportError } from '../services/chatErrors';
 import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useRef, useState } from 'react';
@@ -324,11 +325,7 @@ export function DownloadModal({
   const formats = EXPORT_FORMATS[contentType] || [];
 
   const toggleWorkload = (w: DownloadWorkload) => {
-    setWorkloads(prev => {
-      const next = new Set(prev);
-      next.has(w) ? next.delete(w) : next.add(w);
-      return next;
-    });
+    setWorkloads(prev => toggleSelection(prev, w));
   };
 
   const itemLabel = (() => {

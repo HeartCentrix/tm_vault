@@ -1,3 +1,4 @@
+import { toggleSelection } from '../utils/toggleSelection';
 import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -270,11 +271,7 @@ export function RestoreModal({ isOpen, onClose, itemIds, snapshotIds, itemName, 
   }
 
   const toggleWorkload = (w: Workload) => {
-    setWorkloads(prev => {
-      const next = new Set(prev);
-      next.has(w) ? next.delete(w) : next.add(w);
-      return next;
-    });
+    setWorkloads(prev => toggleSelection(prev, w));
   };
 
   const handleRecover = async () => {
