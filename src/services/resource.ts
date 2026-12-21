@@ -385,7 +385,7 @@ export async function assignPolicy(resourceId: string, policyId: string): Promis
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ policyId }),
   });
-  if (!res.ok) throw new Error(`Failed to assign policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to assign policy');
 }
 
 export async function unassignPolicy(resourceId: string): Promise<void> {
@@ -394,7 +394,7 @@ export async function unassignPolicy(resourceId: string): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
-  if (!res.ok) throw new Error(`Failed to unassign policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to unassign policy');
 }
 
 /**
@@ -436,7 +436,7 @@ export async function apiError(res: Response, fallback: string): Promise<Error> 
   return new Error(detail || `${fallback}: ${res.status} ${res.statusText}`);
 }
 
-export async function bulkAssignPolicy(resourceIds: string[], policyId: string): Promise<{ assigned: number; not_found: string[] }> {
+export async function bulkAssignPolicy(resourceIds: string[], policyId: string): Promise<{ assigned: number; unassigned?: number; not_found: string[] }> {
   const res = await fetch(API.RESOURCES.BULK_ASSIGN, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -464,6 +464,9 @@ export interface BulkAssignFilter {
 export interface BulkAssignByFilterResult {
   matched: number;
   assigned: number; // 0 when dryRun
+  unassigned?: number;
+  targetCount?: number;
+  scopeToken?: string;
   dryRun: boolean;
 }
 
@@ -477,12 +480,14 @@ export interface BulkAssignByFilterResult {
 export async function bulkAssignPolicyByFilter(
   filter: BulkAssignFilter,
   policyId: string,
-  dryRun: boolean = false,
+  dryRun: boolean,
+  expectedScope?: string,
 ): Promise<BulkAssignByFilterResult> {
+  if (!dryRun && !expectedScope) throw new Error('Preview the selection before applying the policy.');
   const res = await fetch(API.RESOURCES.BULK_ASSIGN, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filter, policyId, dryRun }),
+    body: JSON.stringify({ filter, policyId, dryRun, guardScope: true, expectedScope }),
   });
   if (!res.ok) throw await apiError(res, 'Failed to bulk assign policy');
   return res.json();
