@@ -20,9 +20,10 @@ interface HeaderProps {
   selectedSource: DataSourceType | null;
   onSelectSource: (source: DataSourceType | null) => void;
   onOpenAddSource: () => void;
+  onOpenNavigation?: () => void;
 }
 
-export default function Header({ selectedSource, onSelectSource, onOpenAddSource }: HeaderProps) {
+export default function Header({ selectedSource, onSelectSource, onOpenAddSource, onOpenNavigation }: HeaderProps) {
   const navigate = useNavigate();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -80,6 +81,14 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
 
   return (
       <header className="header">
+        {onOpenNavigation && (
+          <button type="button" className="nav-open" aria-label="Open navigation" aria-haspopup="dialog"
+            onClick={onOpenNavigation}>
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+              <path d="M3 5h18M3 12h18M3 19h18" />
+            </svg>
+          </button>
+        )}
         <div className="header-left">
           <div className="data-source-selector" ref={dropdownRef}>
             <button className="selector-btn" onClick={toggleDropdown}>

@@ -6,3 +6,92 @@
   padding: 0;
   position: relative;
 }
+
+.sidebar { overflow-y: auto; height: 100dvh; }
+body:has(.nav-drawer[open]) { overflow: hidden; }
+.nav-drawer {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: min(280px, 90vw);
+  max-height: none;
+  height: 100dvh;
+}
+.nav-drawer::backdrop { background: rgb(0 0 0 / .48); }
+.nav-drawer .sidebar { position: static; width: 100%; }
+.nav-open, .nav-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  background: transparent;
+  border: 0;
+  color: var(--tm-text, #231f20);
+  cursor: pointer;
+}
+.nav-close { position: absolute; top: 16px; right: 8px; z-index: 101; font-size: 26px; }
+
+@media (max-width: 900px) {
+  main.main-content { margin-left: 0; }
+  header.header { left: 0; padding-inline: 8px; gap: 6px; }
+  .header .header-left, .header .header-left .data-source-selector {
+    min-width: 0;
+    flex: 1;
+  }
+  .header .header-left .data-source-selector .selector-btn {
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: 6px;
+  }
+  .header .selector-btn .source-name {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .header .header-left .data-source-selector .dropdown-menu,
+  .header .version-popover {
+    position: fixed;
+    top: 60px;
+    left: 8px;
+    width: calc(100vw - 16px);
+    max-width: 440px;
+    min-width: 0;
+    max-height: calc(100dvh - 72px);
+    overflow: auto;
+  }
+  .main-content .service-nav { padding-inline: 4px; }
+  .main-content .service-nav .nav-tab { padding: 14px 12px; }
+  .main-content :is(.configuration-page, .activity-page, .tenants-page, .settings-page,
+                    .recovery-page, .protection-page) { padding-inline: 12px; }
+  .main-content :is(.config-row, .tenants-actions, .action-bar, .action-bar-left,
+                    .email-input-row, .webhook-input-row, .webhook-item, .email-item,
+                    .recovery-toolbar, .recovery-header, .toolbar-left, .toolbar-right) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .main-content :is(.config-section, .config-card, .config-input, .config-select,
+                    .webhook-info, .search-input, .search-wrapper) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .main-content .protection-page .action-bar { margin-inline: -12px; padding-inline: 12px; }
+  .main-content .health-header { flex-wrap: wrap; }
+  .main-content .health-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+  .main-content .config-section { padding: 14px; }
+  .main-content :is(.tenants-table-container, .activity-table-container, .resources-table-container) {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .main-content .recovery-page { height: auto; overflow: visible; }
+  .recovery-page .recovery-layout { flex-direction: column; }
+  .recovery-layout .resource-list-panel { width: 100%; max-height: max(260px, 40dvh); overflow: auto; }
+  .recovery-layout .recovery-content-panel { min-height: 70dvh; flex: auto; overflow: auto; }
+  .recovery-layout .recovery-content { min-height: 55dvh; overflow: auto; }
+}
+@media (max-width: 540px) {
+  .header .header-right { gap: 4px; }
+  .header .selector-btn .home-icon { display: none; }
+  .header .version-badge { font-size: 10px; padding-inline: 3px; }
+}

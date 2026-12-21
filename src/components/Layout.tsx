@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
@@ -8,8 +8,17 @@ import { useTrackNavigation } from '../hooks/useTrackNavigation';
 import { getDataSources, type DataSourceType } from '../services/datasource';
 import './Layout.css';
 
+const compactQuery = '(max-width: 900px)';
+function watchWidth(update: () => void) {
+  const media = window.matchMedia(compactQuery);
+  media.addEventListener('change', update);
+  return () => media.removeEventListener('change', update);
+}
+
 export default function Layout() {
   useTrackNavigation();
+  const compact = useSyncExternalStore(watchWidth, () => window.matchMedia(compactQuery).matches);
+  const drawer = useRef<HTMLDialogElement>(null);
 
   const location = useLocation();
   const [selectedSource, setSelectedSource] = useState<DataSourceType | null>(() => {
@@ -43,8 +52,16 @@ export default function Layout() {
 
   return (
     <>
-      <Sidebar />
+      {compact ? (
+        <dialog className="nav-drawer" aria-label="Main navigation" ref={drawer}
+          onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
+          <button type="button" className="nav-close" aria-label="Close navigation"
+            onClick={() => drawer.current?.close()}>×</button>
+          <Sidebar onNavigate={() => drawer.current?.close()} />
+        </dialog>
+      ) : <Sidebar />}
       <Header
+        onOpenNavigation={compact ? () => drawer.current?.showModal() : undefined}
         selectedSource={selectedSource}
         onSelectSource={setSelectedSource}
         onOpenAddSource={() => setIsAddSourceModalOpen(true)}
