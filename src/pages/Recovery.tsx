@@ -251,7 +251,52 @@ function stripAttachmentPlaceholders(html: string, ids: Set<string>): string {
 
 // ==================== Specialized Preview Components ====================
 
+type ItemAttachments = Awaited<ReturnType<typeof SnapshotService.getItemAttachments>>;
+const emptyAttachments: ItemAttachments = [];
+
+// Both callers remount on snapshot or item changes, including when the
+// same message appears in consecutive snapshots.
+function useItemAttachments(snapshotId: string, itemId: string) {
+  const [result, setResult] = useState<ItemAttachments | 'failed' | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const enabled = Boolean(snapshotId && itemId);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    SnapshotService.getItemAttachments(snapshotId, itemId)
+      .then(rows => {
+        if (!cancelled) setResult(Array.isArray(rows) ? rows : 'failed');
+      })
+      .catch(() => { if (!cancelled) setResult('failed'); });
+    return () => { cancelled = true; };
+  }, [enabled, snapshotId, itemId, attempt]);
+
+  return {
+    rows: Array.isArray(result) ? result : emptyAttachments,
+    loading: enabled && result === null,
+    failed: result === 'failed',
+    retry: () => { setResult(null); setAttempt(n => n + 1); },
+  };
+}
+
+function AttachmentStatus({ request }: { request: ReturnType<typeof useItemAttachments> }) {
+  if (request.failed) return (
+    <span role="alert">
+      Could not load attachments. <button type="button" onClick={request.retry}>Retry attachments</button>
+    </span>
+  );
+  return (
+    <span role="status" className="email-ol-attach-chip">
+      {request.loading ? 'Loading attachments…' : 'No attachments available in this snapshot.'}
+    </span>
+  );
+}
+
 export function EmailPreview({ item }: { item: any }) {
+  return <EmailMessage key={JSON.stringify([item.snapshotId, item.id])} item={item} />;
+}
+
+function EmailMessage({ item }: { item: any }) {
   const raw = item.metadata?.raw || {};
 
   // The mail LIST now ships without bodies (?bodies=none — a 50-row
@@ -259,11 +304,6 @@ export function EmailPreview({ item }: { item: any }) {
   // fetched here on demand. getItemDetail returns the row's full
   // metadata.raw, whose shape matches the slim raw minus the stripping.
   //
-  // The fetched raw is stored WITH the item id it belongs to, and only
-  // used when it matches the currently-rendered item: this component
-  // stays mounted across selection changes (no key), and effects run
-  // after paint — an ungated detailRaw would render the PREVIOUS
-  // email's body under the new email's headers for a frame or more.
   const listHasBody = !!(raw.body?.content || item.body);
   const [detail, setDetail] = useState<{ forId: string; raw: any } | null>(null);
   // Failure is also stored per-item-id — like `detail`, an ungated
@@ -330,26 +370,8 @@ export function EmailPreview({ item }: { item: any }) {
   const fromStr = [from.name, from.address ? `<${from.address}>` : ''].filter(Boolean).join(' ') || item.from || '—';
   const toStr = toList.map((r: any) => { const e = r.emailAddress || {}; return e.name ? `${e.name} <${e.address}>` : (e.address || ''); }).join('; ');
 
-  // Fetch persisted EMAIL_ATTACHMENT rows for this email — only these are
-  // actually restorable + downloadable from blob storage. The raw.attachments
-  // array from the Graph message is still useful as a fallback label list
-  // (e.g. when the backup ran before attachment capture was wired), but any
-  // items with resolved=true link to our own content endpoint.
-  const [attachments, setAttachments] = useState<Array<{
-    id: string; name: string; size: number;
-    kind: string | null;
-    contentType: string | null;
-    isInline: boolean; contentId: string | null;
-    resolved: boolean; sourceUrl: string | null;
-  }>>([]);
-  useEffect(() => {
-    if (!item.snapshotId || !item.id) return;
-    let cancelled = false;
-    SnapshotService.getItemAttachments(item.snapshotId, item.id)
-      .then(data => { if (!cancelled) setAttachments(data); })
-      .catch(() => { if (!cancelled) setAttachments([]); });
-    return () => { cancelled = true; };
-  }, [item.snapshotId, item.id]);
+  const request = useItemAttachments(item.snapshotId, item.id);
+  const attachments = request.rows;
 
   const fmtBytes = (n: number) => {
     if (!n) return '';
@@ -358,56 +380,48 @@ export function EmailPreview({ item }: { item: any }) {
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const hasAny = attachments.length > 0 || raw.hasAttachments;
+  const hasAny = attachments.length > 0 || raw.hasAttachments || request.failed;
 
-  // Rewrite inline-image cid: URLs to blob: object URLs so the iframe
-  // can render embedded logos/signatures/screenshots. The iframe has
-  // sandbox="allow-same-origin" but can't attach the Bearer token when
-  // loading <img>, so a direct rewrite to our authenticated content
-  // endpoint would 401. Instead we:
-  //   1. Fetch each inline attachment's content as a blob (with token)
-  //   2. Create a URL.createObjectURL(blob) for each
-  //   3. String-replace `src="cid:<contentId>"` → `src="<blob: url>"`
-  //   4. Revoke the object URLs on unmount to avoid a memory leak
-  const [cidBlobUrls, setCidBlobUrls] = useState<Map<string, string>>(new Map());
+  // Replace cid references with object URLs owned by this preview.
+  // Release them when retrying or leaving the message.
+  const [inline, setInline] = useState<{ urls: Map<string, string>; failed: boolean } | null>(null);
+  const [inlineAttempt, setInlineAttempt] = useState(0);
   useEffect(() => {
-    if (!isHtml || !item.snapshotId) {
-      setCidBlobUrls(new Map());
-      return;
-    }
-    let cancelled = false;
+    if (!isHtml || !item.snapshotId || !attachments.length) return;
+    const controller = new AbortController();
     const created: string[] = [];
-    const headers: Record<string, string> = {};
     (async () => {
-      const out = new Map<string, string>();
+      const urls = new Map<string, string>();
+      let failed = false;
       for (const a of attachments) {
         if (!a.contentId || !a.resolved) continue;
         try {
-          const r = await fetch(
-            API.SNAPSHOTS.ITEM_CONTENT(item.snapshotId, a.id),
-            { headers },
-          );
-          if (!r.ok) continue;
-          const blob = await r.blob();
+          const response = await fetch(API.SNAPSHOTS.ITEM_CONTENT(item.snapshotId, a.id), {
+            signal: controller.signal,
+          });
+          if (!response.ok) { failed = true; continue; }
+          const blob = await response.blob();
+          if (controller.signal.aborted) return;
           const url = URL.createObjectURL(blob);
           created.push(url);
-          const cid = String(a.contentId).replace(/^<|>$/g, '').toLowerCase();
-          out.set(cid, url);
+          urls.set(a.contentId.replace(/^<|>$/g, '').toLowerCase(), url);
         } catch {
-          /* skip unreachable attachment — cid will stay as broken img */
+          if (controller.signal.aborted) return;
+          failed = true;
         }
       }
-      if (!cancelled) setCidBlobUrls(out);
+      if (!controller.signal.aborted) setInline({ urls, failed });
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
       for (const url of created) URL.revokeObjectURL(url);
     };
-  }, [isHtml, item.snapshotId, attachments]);
+  }, [isHtml, item.snapshotId, attachments, inlineAttempt]);
+  const cidBlobUrls = inline?.urls;
 
   const renderedBody = useMemo(() => {
     if (!isHtml || !bodyContent) return bodyContent;
-    if (cidBlobUrls.size === 0) return bodyContent;
+    if (!cidBlobUrls?.size) return bodyContent;
     return String(bodyContent).replace(
       /src=(["'])cid:<?([^"'>]+?)>?\1/gi,
       (match, q, cid) => {
@@ -436,7 +450,7 @@ export function EmailPreview({ item }: { item: any }) {
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
               </svg>
               {attachments.length === 0
-                ? <span className="email-ol-attach-chip">Has attachments (capturing…)</span>
+                ? <AttachmentStatus request={request} />
                 : attachments.map((a) => {
                     const label = a.size ? `${a.name} · ${fmtBytes(a.size)}` : a.name;
                     if (a.resolved && item.snapshotId) {
@@ -486,6 +500,14 @@ export function EmailPreview({ item }: { item: any }) {
         )}
       </div>
       <div className="email-body">
+        {inline?.failed && (
+          <div role="alert">
+            Some inline images could not be loaded.{' '}
+            <button type="button" onClick={() => { setInline(null); setInlineAttempt(n => n + 1); }}>
+              Retry inline images
+            </button>
+          </div>
+        )}
         {bodyLoading
           ? <div className="email-plain" style={{ color: '#888', padding: '12px 0' }}>Loading message…</div>
           : bodyFetchFailed
@@ -1571,18 +1593,9 @@ function formatSystemEvent(eventDetail: any): string | null {
   return friendly || null;
 }
 
-function ChatAttachmentChips({ snapshotId, itemId, count }: {
-  snapshotId: string; itemId: string; count: number;
-}) {
-  const [chatAttachments, setChatAttachments] = useState<Awaited<ReturnType<typeof SnapshotService.getItemAttachments>>>([]);
-  useEffect(() => {
-    if (!snapshotId || !itemId) return;
-    let cancelled = false;
-    SnapshotService.getItemAttachments(snapshotId, itemId)
-      .then(data => { if (!cancelled) setChatAttachments(data); })
-      .catch(() => { if (!cancelled) setChatAttachments([]); });
-    return () => { cancelled = true; };
-  }, [snapshotId, itemId, count]);
+function ChatAttachmentChips({ snapshotId, itemId }: { snapshotId: string; itemId: string }) {
+  const request = useItemAttachments(snapshotId, itemId);
+  const chatAttachments = request.rows.filter(isRenderableChatAttachment);
 
   const fmtBytes = (n: number) => {
     if (!n) return '';
@@ -1594,41 +1607,39 @@ function ChatAttachmentChips({ snapshotId, itemId, count }: {
   return (
     <div className="chat-item-attachments" onClick={(e) => e.stopPropagation()}>
       {chatAttachments.length === 0
-        ? <span className="email-ol-attach-chip">Attachment{count === 1 ? '' : 's'} (capturing…)</span>
-        : chatAttachments
-            .filter(isRenderableChatAttachment)
-            .map((a) => {
-              const label = a.size ? `${a.name} · ${fmtBytes(a.size)}` : a.name;
-              // CHAT_ATTACHMENT with resolved=true → real blob-backed
-              // download. Else fall back to the source contentUrl if
-              // we have one, else a static label.
-              if (a.resolved && snapshotId) {
-                return (
-                  <a
-                    key={a.id}
-                    className="email-ol-attach-chip email-ol-attach-link"
-                    href={API.SNAPSHOTS.ITEM_CONTENT_DOWNLOAD(snapshotId, a.id)}
-                    download={a.name || undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={`Download ${a.name}`}
-                  >📎 {label}</a>
-                );
-              }
-              if (a.sourceUrl) {
-                return (
-                  <a
-                    key={a.id}
-                    className="email-ol-attach-chip email-ol-attach-link"
-                    href={a.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Open original share link"
-                  >🔗 {label} ↗</a>
-                );
-              }
-              return <span key={a.id} className="email-ol-attach-chip">{label}</span>;
-            })}
+        ? <AttachmentStatus request={request} />
+        : chatAttachments.map((a) => {
+            const label = a.size ? `${a.name} · ${fmtBytes(a.size)}` : a.name;
+            // CHAT_ATTACHMENT with resolved=true → real blob-backed
+            // download. Else fall back to the source contentUrl if
+            // we have one, else a static label.
+            if (a.resolved && snapshotId) {
+              return (
+                <a
+                  key={a.id}
+                  className="email-ol-attach-chip email-ol-attach-link"
+                  href={API.SNAPSHOTS.ITEM_CONTENT_DOWNLOAD(snapshotId, a.id)}
+                  download={a.name || undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Download ${a.name}`}
+                >📎 {label}</a>
+              );
+            }
+            if (a.sourceUrl) {
+              return (
+                <a
+                  key={a.id}
+                  className="email-ol-attach-chip email-ol-attach-link"
+                  href={a.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open original share link"
+                >🔗 {label} ↗</a>
+              );
+            }
+            return <span key={a.id} className="email-ol-attach-chip">{label}</span>;
+          })}
     </div>
   );
 }
@@ -1797,7 +1808,6 @@ export function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
             key={JSON.stringify([item.snapshotId, item.id])}
             snapshotId={item.snapshotId}
             itemId={item.id}
-            count={renderableAttachments.length}
           />
         )}
         {Array.isArray(raw.reactions) && raw.reactions.length > 0 && (

@@ -14,10 +14,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await server?.close() })
 
 const file = { attachments: [{ contentType: 'application/pdf' }] }
-async function render(page: Page, snapshot: string, raw: object) {
-  await page.evaluate(([id, message]) => {
-    (window as Window & { renderRow(id: string, message: object): void }).renderRow(id, message)
-  }, [snapshot, raw] as const)
+async function render(page: Page, snapshot: string, raw: object, email = false) {
+  await page.evaluate(([id, message, isEmail]) => {
+    (window as Window & { renderRow(id: string, message: object, email: boolean): void }).renderRow(id, message, isEmail)
+  }, [snapshot, raw, email] as const)
 }
 
 test('reusing a message row isolates downloads across snapshots and system events', async ({ page }) => {
@@ -63,4 +63,57 @@ test('reusing a message row isolates downloads across snapshots and system event
   await expect(page.getByTitle('Download third.pdf')).toBeVisible()
   expect(requests).toEqual(['first', 'second', 'third'])
   expect(errors).toEqual([])
+})
+
+for (const kind of ['email', 'chat']) {
+  test(kind + ' distinguishes failed, retried and empty attachment lists', async ({ page }) => {
+    const base = server.resolvedUrls!.local[0]
+    let attempts = 0
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url())
+      if (!url.pathname.endsWith('/attachments')) {
+        return url.origin === new URL(base).origin ? route.continue() : route.abort()
+      }
+      attempts++
+      if (attempts === 1) return route.fulfill({ status: 503 })
+      return route.fulfill({ json: attempts === 2 ? [{ id: 'a', name: 'found.pdf', resolved: true }] : [] })
+    })
+    await page.goto(base + 'e2e/recovery-row.html')
+    const raw = { ...file, hasAttachments: true, body: { content: 'readable' } }
+    await render(page, 'first', raw, kind === 'email')
+    await expect(page.getByRole('alert')).toContainText('Could not load attachments')
+    await expect(page.getByText('readable')).toBeVisible()
+    await page.getByRole('button', { name: 'Retry attachments' }).click()
+    await expect(page.getByTitle('Download found.pdf')).toBeVisible()
+    await expect(page.locator('body')).not.toHaveAttribute('data-selected')
+    await render(page, 'second', raw, kind === 'email')
+    await expect(page.getByText('No attachments available in this snapshot.')).toBeVisible()
+    await expect(page.getByTitle('Download found.pdf')).toHaveCount(0)
+    expect(attempts).toBe(3)
+  })
+}
+
+test('inline image failure retries the content without refetching the list', async ({ page }) => {
+  const base = server.resolvedUrls!.local[0]
+  let lists = 0
+  let images = 0
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/attachments')) {
+      lists++
+      return route.fulfill({ json: [{ id: 'logo', name: 'logo.svg', contentId: 'logo', resolved: true }] })
+    }
+    if (url.pathname.endsWith('/logo/content')) {
+      images++
+      if (images === 1) return route.fulfill({ status: 503 })
+      return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' })
+    }
+    return url.origin === new URL(base).origin ? route.continue() : route.abort()
+  })
+  await page.goto(base + 'e2e/recovery-row.html')
+  await render(page, 'first', { body: { contentType: 'html', content: '<img src="cid:logo">' } }, true)
+  await page.getByRole('button', { name: 'Retry inline images' }).click({ timeout: 5000 })
+  await expect(page.frameLocator('iframe').locator('img')).toHaveAttribute('src', /^blob:/)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect([lists, images]).toEqual([1, 2])
 })
