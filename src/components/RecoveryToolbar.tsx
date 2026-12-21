@@ -276,7 +276,7 @@ export default function RecoveryToolbar({
           className="recovery-toolbar-btn recovery-toolbar-btn-recover"
           onClick={onRecover}
           disabled={disableRecover}
-          aria-describedby={recoverNote ? 'recovery-toolbar-note' : undefined}
+          aria-describedby={recoverNote && !downloadError ? 'recovery-toolbar-note' : undefined}
         >
           {`Recover${selectedCount > 0 ? ` (${selectedCount})` : ''}`}
         </button>

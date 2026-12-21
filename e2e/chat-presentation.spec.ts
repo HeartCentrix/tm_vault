@@ -563,3 +563,63 @@ test('pagination coalesces a scroll burst into one mail page request', async ({ 
   }
   expect(pages).toEqual([1, 2, 3]);
 });
+
+async function workspaceFixture(page: Page) {
+  const requests = await fixture(page);
+  const older = '30000000-0000-0000-0000-000000000002';
+  await page.route('**/with-backups*', route => route.fulfill({ json: { items: [{
+    id: resource, tenant_id: tenant, kind: 'power_bi', name: 'Workspace', provider: 'm365',
+    data: {}, snapshot_count: 2, storage_bytes: 100, total_items: 4,
+  }] } }));
+  await page.route('**/content-snapshots', route => route.fulfill({ json: { resourceId: resource, byContent: {} } }));
+  const common = { resourceId: resource, status: 'COMPLETED', size: 100, type: 'FULL', itemCount: 4 };
+  await page.route('**/snapshots?*', route => route.fulfill({ json: { content: [
+    { ...common, id: snapshot, createdAt: '2026-11-01T10:00:00Z' },
+    { ...common, id: older, createdAt: '2026-10-01T10:00:00Z' },
+  ] } }));
+  await page.route('**/snapshots/*/items?*', route => {
+    const prefix = route.request().url().includes(older) ? 'Earlier' : 'Latest';
+    const content = ['REPORT', 'SEMANTIC_MODEL', 'WORKSPACE', 'MISSING'].map((type, index) => ({
+      id: prefix + index, itemType: 'POWER_BI_' + type, name: prefix + ' ' + type,
+      blobPath: index === 3 ? null : 'mock', metadata: { restore_supported: index < 2 },
+    }));
+    return route.fulfill({ json: { content, totalPages: 1, totalElements: 4 } });
+  });
+  await page.goto(routePath.replace('tab=chats', 'tab=files'));
+  await expect(page.locator('.pbi-row')).toHaveCount(4);
+  return { requests, older };
+}
+
+test('Power BI download-only rows stay exportable without enabling recovery', async ({ page }) => {
+  const { requests } = await workspaceFixture(page);
+  await expect(page.getByLabel('Select Latest MISSING')).toBeDisabled();
+  await page.getByLabel('Select all workspace files').check();
+  await expect(page.locator('.pbi-row input:checked')).toHaveCount(3);
+  await expect(page.locator('.recovery-toolbar-btn-recover')).toBeDisabled();
+  await expect(page.locator('.recovery-toolbar-note')).toContainText('download-only');
+  await page.locator('.recovery-toolbar-btn-download').click({ timeout: 5000 });
+  await expect(page.locator('.modal-content')).toContainText('3 selected Power BI files as ZIP');
+  await expect(page.locator('.modal-content')).not.toContainText('PST');
+  await page.locator('.btn-download').click({ timeout: 5000 });
+  const job = () => requests.find(r => r.path.endsWith('/jobs/export'))?.body;
+  await expect.poll(job).toMatchObject({ restoreType: 'EXPORT_ZIP', snapshotIds: [snapshot],
+    itemIds: ['Latest0', 'Latest1', 'Latest2'] });
+  expect(job().exportFormat).toBeUndefined();
+  expect(requests.some(r => r.path.endsWith('/jobs/restore'))).toBe(false);
+});
+
+test('Power BI mixed supported types restore only the selected historical point', async ({ page }) => {
+  const { requests, older } = await workspaceFixture(page);
+  await page.getByLabel('Select Latest WORKSPACE').check();
+  await page.locator('.recovery-toolbar-version-select').click();
+  await page.getByRole('option', { name: /Oct/ }).click({ timeout: 5000 });
+  await expect(page.getByLabel('Select Earlier REPORT')).toBeVisible();
+  await expect(page.locator('.pbi-row input:checked')).toHaveCount(0);
+  await page.getByLabel('Select Earlier REPORT').check();
+  await page.getByLabel('Select Earlier SEMANTIC_MODEL').check();
+  await page.locator('.recovery-toolbar-btn-recover').click({ timeout: 5000 });
+  await expect(page.locator('.modal-content')).toContainText('Power BI restores');
+  await page.locator('.modal-footer .btn-recover').click({ timeout: 5000 });
+  await expect.poll(() => requests.find(r => r.path.endsWith('/jobs/restore'))?.body)
+    .toMatchObject({ snapshotIds: [older], itemIds: ['Earlier0', 'Earlier1'] });
+});

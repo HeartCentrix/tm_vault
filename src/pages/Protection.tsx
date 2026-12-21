@@ -43,6 +43,16 @@ const azureTabs: { key: ResourceTab; label: string }[] = [
   { key: 'postgresql-servers', label: 'Azure PostgreSQL servers' },
 ];
 
+const LIVE_BACKUP_STATES = new Set(['RUNNING', 'QUEUED', 'DISPATCHED', 'PENDING', 'RETRYING', 'CANCELLING']);
+
+function backupRestriction(row: ResourceItem): string | undefined {
+  if (LIVE_BACKUP_STATES.has(row.last_backup_status ?? '')) return 'A backup is already running for this resource';
+  if (row.deleted || row.status === 'pending_deletion') return 'This resource is pending deletion.';
+  if (row.status === 'inaccessible') return 'Restore access and run discovery before backing up this resource.';
+  if (row.status === 'suspended') return 'Resume this resource before starting a backup.';
+  if (!row.protections?.[0]?.policy_id) return 'Assign an SLA policy before triggering backup';
+}
+
 function formatSize(bytes: number): string {
   if (!bytes || bytes === 0) return '0 GB';
   if (bytes >= 1073741824) return `${(bytes / 1073741824).toFixed(1)} GB`;
@@ -583,14 +593,13 @@ function ProtectionScope() {
   // dividing item_number by 50. That is why one query rendered as
   // "1 / 563", then "1 / 15", then "1 / 1", and why clicking next gave
   // "2 / 1". PAGE_SIZE is now the only size any caller can pass.
-  const IN_FLIGHT_STATUSES = useMemo(() => new Set(['RUNNING', 'QUEUED', 'DISPATCHED']), []);
   // Read inside the interval callback rather than through the dep array:
   // the poll writes `resources`, so listing `resources` as a dependency
   // tore the interval down and recreated it on every single response (and
   // on every optimistic SLA edit), which reset the 8-second countdown and
   // could starve the poll entirely on a busy list.
   const anyLive = resources.some(
-    r => !!r.last_backup_status && IN_FLIGHT_STATUSES.has(r.last_backup_status),
+    r => !!r.last_backup_status && LIVE_BACKUP_STATES.has(r.last_backup_status),
   );
   const anyLiveRef = useRef(anyLive);
   useEffect(() => { anyLiveRef.current = anyLive; }, [anyLive]);
@@ -938,7 +947,7 @@ function ProtectionScope() {
 
   const handleBackupNow = async (resource: ResourceItem) => {
     const resourceId = resource.id;
-    if (backingUp[resourceId] || discovering.has(resourceId)) return; // Already pending
+    if (backupRestriction(resource) || backingUp[resourceId] || discovering.has(resourceId)) return; // Already pending
     const triggeredAt = new Date().toISOString();
     setBackingUp(prev => ({ ...prev, [resourceId]: triggeredAt }));
 
@@ -957,7 +966,9 @@ function ProtectionScope() {
         await triggerBackup(resourceId);
       }
     } catch (err) {
-      console.error('Failed to trigger backup:', err);
+      if (currentView.current === refetchCurrentView) {
+        setBulkNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Could not start the backup.' });
+      }
       setBackingUp(prev => { const n = { ...prev }; delete n[resourceId]; return n; });
     }
   };
@@ -1257,11 +1268,8 @@ function ProtectionScope() {
                 ? `No M365 license — can't back up: ${unbackable.map(w => w.workload).join(', ')}. `
                   + `Backup resumes automatically once a license is assigned.`
                 : '';
-              const backupButtonTitle = !resource.protections?.[0]?.policy_id
-                ? 'Assign an SLA policy before triggering backup'
-                : coverageWarning
-                  ? `${coverageWarning} Manual backup still runs.`
-                  : '';
+              const restricted = backupRestriction(resource);
+              const backupButtonTitle = restricted ?? (coverageWarning ? `${coverageWarning} Manual backup still runs.` : '');
 
               return (
               <tr key={resource.id}>
@@ -1353,8 +1361,7 @@ function ProtectionScope() {
                     // worker hasn't picked the message up yet. The
                     // "In Progress" state only clears once the latest
                     // job settles on a terminal status.
-                    const IN_PROGRESS_STATUSES = new Set(['RUNNING', 'QUEUED', 'DISPATCHED']);
-                    const isRunning = (status && IN_PROGRESS_STATUSES.has(status))
+                    const isRunning = (status && LIVE_BACKUP_STATES.has(status))
                       || !!backingUp[resource.id];
 
                     if (isDiscovering) {
@@ -1393,9 +1400,8 @@ function ProtectionScope() {
                     // has a backup in flight. Mirrors the "In Progress"
                     // status cell logic so clicks can't stack up
                     // duplicate jobs during QUEUED/RUNNING/DISPATCHED.
-                    const IN_FLIGHT = new Set(['RUNNING', 'QUEUED', 'DISPATCHED']);
                     const rowInFlight = !!resource.last_backup_status
-                      && IN_FLIGHT.has(resource.last_backup_status);
+                      && LIVE_BACKUP_STATES.has(resource.last_backup_status);
                     const label = discovering.has(resource.id)
                       ? 'Discovering…'
                       : backingUp[resource.id]
@@ -1410,10 +1416,9 @@ function ProtectionScope() {
                         disabled={
                           !!backingUp[resource.id]
                           || discovering.has(resource.id)
-                          || rowInFlight
-                          || !resource.protections?.[0]?.policy_id
+                          || !!restricted
                         }
-                        title={rowInFlight ? 'A backup is already running for this resource' : backupButtonTitle}
+                        title={backupButtonTitle}
                       >
                         {label}
                       </button>
@@ -1422,8 +1427,8 @@ function ProtectionScope() {
                   <button
                     className="action-btn-sm"
                     onClick={() => handleRecover(resource)}
-                    disabled={!resource.protections?.[0]?.policy_id || !resource.last_backup}
-                    title={!resource.protections?.[0]?.policy_id ? 'Assign an SLA policy before recovering' : !resource.last_backup ? 'No backups available' : 'Recover from backup'}
+                    disabled={!resource.last_backup}
+                    title={!resource.last_backup ? 'No backups available' : 'Recover from backup'}
                   >
                     Recover <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 14, height: 14, marginLeft: 2, verticalAlign: 'middle' }}><polyline points="9 18 15 12 9 6" /></svg>
                   </button>

@@ -535,7 +535,7 @@ export async function triggerBackup(resourceId: string, fullBackup: boolean = fa
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ resourceId, fullBackup, priority: 1 }),
   });
-  if (!res.ok) throw new Error(`Failed to trigger backup: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to trigger backup');
   return res.json();
 }
 
@@ -640,7 +640,7 @@ export async function backupUserWithDiscovery(
     },
   );
   if (!res.ok) {
-    throw new Error(`Failed to queue user backup: ${res.statusText}`);
+    throw await apiError(res, 'Failed to queue user backup');
   }
   return res.json();
 }

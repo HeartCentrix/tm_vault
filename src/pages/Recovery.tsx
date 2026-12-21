@@ -11,6 +11,7 @@ import { matchesText, matchesRecoveryRow } from '../utils/recoverySearch';
 import { actionPoint, pointTimeline } from '../utils/recoveryPoint';
 import { pageCoverage, selectLoadedRows } from '../utils/pageSelection';
 import { initialChatSelection } from '../utils/chatSelection';
+import { canRestoreArtifact, usePowerBiPoint } from '../hooks/usePowerBiPoint';
 import { walkAllPages } from '../utils/folderWalk';
 import { folderChecks, toggleFolderRoot, folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
 
@@ -5221,53 +5222,20 @@ function AzureDbView({
 }
 
 function PowerBiFilesView({
-  resourceId, snapshots, selectedItems, onToggleItem, onSelectAll,
+  snapshotId, point, selectedItems, onToggleItem, onSelectAll,
 }: {
-  resourceId: string;
-  snapshots: SnapshotItem[];
+  snapshotId?: string;
+  point: ReturnType<typeof usePowerBiPoint>;
   selectedItems: Set<string>;
   onToggleItem: (id: string) => void;
   onSelectAll: (ids: string[], checked: boolean) => void;
 }) {
-  // Pick the newest COMPLETED snapshot for this resource. Power BI
-  // resources aren't Tier 1/Tier 2 — just one resource = one lineage of
-  // snapshots, so we just take the latest one that finished.
-  const latestSnapshot = useMemo(() => {
-    return snapshots
-      .filter(s => s.resourceId === resourceId && s.status === 'COMPLETED')
-      .sort((a, b) => {
-        const ta = parseAsUtc(a.createdAt)?.getTime() ?? 0;
-        const tb = parseAsUtc(b.createdAt)?.getTime() ?? 0;
-        return tb - ta;
-      })[0] || null;
-  }, [snapshots, resourceId]);
-
-  const [items, setItems] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!latestSnapshot) {
-      setItems([]);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    listAllSnapshotFiles(latestSnapshot.id)
-      .then(data => setItems(data.content || []))
-      .catch(err => { setError(err.message || 'Failed to load files'); setItems([]); })
-      .finally(() => setLoading(false));
-  }, [latestSnapshot?.id]);
-
-  if (!latestSnapshot) {
-    return (
-      <div className="pbi-empty">
-        <p>No completed backup for this resource yet.</p>
-      </div>
-    );
-  }
-
-  const allChecked = items.length > 0 && items.every(i => selectedItems.has(i.id));
+  if (!snapshotId) return <div className="pbi-empty">No completed backup for this resource yet.</div>;
+  const items = point?.items ?? [];
+  const loading = !point;
+  const error = point?.error;
+  const available = items.filter(item => item.blobPath && !item.isDeleted);
+  const allChecked = available.length > 0 && available.every(i => selectedItems.has(i.id));
 
   return (
     <div className="pbi-files">
@@ -5291,8 +5259,8 @@ function PowerBiFilesView({
               <div className="od-th od-th-check">
                 <input
                   type="checkbox"
-                  checked={allChecked}
-                  onChange={e => onSelectAll(items.map(i => i.id), e.target.checked)}
+                  disabled={!available.length} aria-label="Select all workspace files" checked={allChecked}
+                  onChange={e => onSelectAll(available.map(i => i.id), e.target.checked)}
                 />
               </div>
               <div className="od-th od-th-name">Name</div>
@@ -5301,8 +5269,8 @@ function PowerBiFilesView({
               <div className="od-th od-th-modified">Captured at</div>
             </div>
             <div className="od-table-body">
-              {items.map((item: any) => {
-                const hasBlob = !!item.blobPath;
+              {items.map((item) => {
+                const hasBlob = !!item.blobPath && !item.isDeleted;
                 const size = item.contentSize || 0;
                 const typeLabel = (item.itemType || '').replace(/^POWER_BI_/, '').toLowerCase();
                 return (
@@ -5313,7 +5281,7 @@ function PowerBiFilesView({
                     <div className="od-td od-td-check" onClick={e => e.stopPropagation()}>
                       <input
                         type="checkbox"
-                        checked={selectedItems.has(item.id)}
+                        aria-label={`Select ${item.name}`} disabled={!hasBlob} checked={selectedItems.has(item.id)}
                         onChange={() => onToggleItem(item.id)}
                       />
                     </div>
@@ -5321,7 +5289,7 @@ function PowerBiFilesView({
                       {hasBlob ? (
                         <a
                           className="od-row-link"
-                          href={API.SNAPSHOTS.ITEM_CONTENT_DOWNLOAD(latestSnapshot.id, item.id)}
+                          href={API.SNAPSHOTS.ITEM_CONTENT_DOWNLOAD(snapshotId, item.id)}
                           download={item.name || undefined}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -5338,6 +5306,7 @@ function PowerBiFilesView({
                           <span className="od-row-tag">metadata only</span>
                         </>
                       )}
+                      {hasBlob && !canRestoreArtifact(item) && <span className="od-row-tag">Download only</span>}
                     </div>
                     <div className="od-td pbi-type">{typeLabel || '—'}</div>
                     <div className="od-td od-td-size">{size ? bytesToSize(size) : '—'}</div>
@@ -8167,8 +8136,24 @@ export default function Recovery() {
     }
   };
 
+  const workspaceId = selectedResource?.kind === 'power_bi'
+    ? tabSnapshots.find(s => s.id === selectedSnapshotId && s.resourceId === selectedResource.id
+      && s.status === 'COMPLETED')?.id : undefined;
+  const workspace = usePowerBiPoint(workspaceId);
+  const workspaceSelection = workspace?.items.filter(item => selectedItems.has(item.id)) ?? [];
+  const invalidWorkspaceSelection = selectedResource?.kind === 'power_bi'
+    && (workspaceSelection.length !== selectedItems.size
+      || workspaceSelection.some(item => !item.blobPath || item.isDeleted));
+  const groupView = ['m365_group', 'entra_group', 'teams_channel'].includes(selectedResource?.kind ?? '');
+  const chatView = groupView ? groupTeamsTab === 'channels'
+    : selectedResource?.kind !== 'power_bi' && activeContentType === 'chats';
+  const recoverNote = chatView ? 'Chat messages are available for download only.'
+    : groupView && groupTeamsTab === 'mail' ? 'Group conversations are available for download only.'
+    : workspaceSelection.some(item => !canRestoreArtifact(item))
+      ? 'Deselect download-only files to recover the other Power BI items.' : undefined;
+
   const handleRecover = () => {
-    if (!selectedSnapshotId) return;
+    if (!selectedSnapshotId || recoverNote || invalidWorkspaceSelection) return;
     // Azure DB resources open a dedicated modal — restoring rebuilds
     // the whole database, so content-type selection (Config/Database/
     // Schema) doesn't matter and we don't require items to be ticked.
@@ -8239,7 +8224,7 @@ export default function Recovery() {
   // produces one PST per selected source-calendar.
   const [selectedCalendarPaths, setSelectedCalendarPaths] = useState<string[]>([]);
   const handleDownload = () => {
-    if (!selectedSnapshotId) return;
+    if (!selectedSnapshotId || invalidWorkspaceSelection) return;
     setDownloadError(null);
     // Azure DB gets its own download path — the generic DownloadModal
     // can't emit per-tab formats (config → JSON, table → CSV, schema →
@@ -8336,7 +8321,8 @@ export default function Recovery() {
   const point = snapshotsLoading || resolverFailed || missingTab ? undefined
     : actionPoint(selectedSnapshotId, tabSnapshots,
       archiveSelected ? contentSnapshots?.byContent.archive : activeContentEntry, archiveSelected);
-  const selectedRecoveryItems = recoveryItems.filter((item) => selectedItems.has(item.id));
+  const selectedRecoveryItems = selectedResource?.kind === 'power_bi'
+    ? workspaceSelection : recoveryItems.filter((item) => selectedItems.has(item.id));
   const restoreItemName = selectedRecoveryItems.length === 1
     ? selectedRecoveryItems[0].name
     : selectedRecoveryItems.length > 1
@@ -8398,12 +8384,9 @@ export default function Recovery() {
       }
       if (selectedResource.kind === 'power_bi') {
         return (
-          /* Power BI workspaces don't fit the five fixed tabs — swap
-             the whole content area for a single Files panel pulled
-             from the generic /snapshots/{id}/files endpoint. */
           <PowerBiFilesView
-            resourceId={selectedResource.id}
-            snapshots={snapshots}
+            snapshotId={workspaceId}
+            point={workspace}
             selectedItems={selectedItems}
             onToggleItem={toggleSelectItem}
             onSelectAll={(ids, checked) => {
@@ -9354,24 +9337,11 @@ export default function Recovery() {
             archiveFolderScoped;
           // Azure DB + VM Recover always rebuild the full resource,
           // so no checkbox selection is needed regardless of tab.
-          // Chat Recover stays blocked by toolbarIsChat below —
+          // Chat Recover stays blocked by recoverNote below —
           // Graph has no app-only chat-post API, so enabling
           // thread scope there would just open a dead modal.
           const allowEmptyRecover =
             isAzureDb || isAzureVm || calendarFilterScoped || genericFolderScoped || archiveFolderScoped;
-          // Chat restore is a Microsoft platform limit — no
-          // app-only API to post chat/channel messages as another
-          // user. Grey out Recover so users don't submit a no-op
-          // job. Affects: user Chats tab AND the Channels tab
-          // inside Group / Teams Channel resources (where we
-          // remap effectiveContentType='chats' for modal routing).
-          const isGroupLikeForTb = !!selectedResource && [
-            'm365_group', 'entra_group', 'teams_channel',
-          ].includes(selectedResource.kind);
-          const toolbarIsChat =
-            activeContentType === 'chats'
-            || (isGroupLikeForTb && groupTeamsTab === 'channels');
-          const groupMailTab = isGroupLikeForTb && groupTeamsTab === 'mail';
           return (
             <RecoveryToolbar
               // Tab-scoped, NOT the whole 110-snapshot list —
@@ -9385,11 +9355,9 @@ export default function Recovery() {
               // sends item ids only, so acting now would export part of the folder).
               selectedCount={selectionPending.length ? 0 : selectionScope.count}
               downloadError={inlineDownloadError || downloadError}
-              downloadDisabled={searchPending || !point || inlineDownloadRunning || selectionPending.length > 0}
-              recoverDisabled={searchPending || !point || toolbarIsChat || groupMailTab || selectionPending.length > 0}
-              // Microsoft refuses app-only creation of group conversation threads (403), so a
-              // restore cannot work; Download still exports them.
-              recoverNote={groupMailTab ? 'Group conversations can be downloaded, not restored' : undefined}
+              downloadDisabled={invalidWorkspaceSelection || searchPending || !point || inlineDownloadRunning || selectionPending.length > 0}
+              recoverDisabled={searchPending || !point || !!recoverNote || invalidWorkspaceSelection || selectionPending.length > 0}
+              recoverNote={recoverNote}
               allowEmptyDownload={allowEmptyDownload}
               allowEmptyRecover={allowEmptyRecover}
               searchValue={showSearch ? search.draft : undefined}
@@ -9743,7 +9711,8 @@ export default function Recovery() {
           : isGroupLike && groupTeamsTab === 'mail' ? 'mailbox'
           : selectedResource?.kind;
         const effectiveContentType: ContentTab =
-          isGroupLike && groupTeamsTab === 'channels' ? 'chats'
+          selectedResource?.kind === 'power_bi' ? 'onedrive'
+          : isGroupLike && groupTeamsTab === 'channels' ? 'chats'
           : isGroupLike && groupTeamsTab === 'mail' ? 'mail'
           : (activeContentType as ContentTab);
         // Chat restore is a Microsoft platform limit, not a TMvault

@@ -227,7 +227,7 @@ export function DownloadModal({
 }: DownloadModalProps) {
   const [requestedScope, setScope] = useState<Scope>('selected');
   // Chat export supports a single conversation or explicit message selection.
-  const scope: Scope = contentType === 'chats' ? 'selected' : requestedScope;
+  const scope: Scope = contentType === 'chats' || resourceKind === 'power_bi' ? 'selected' : requestedScope;
   const [workloads, setWorkloads] = useState<Set<DownloadWorkload>>(
     new Set(['Mail', 'Contacts', 'Calendar']),
   );
@@ -422,7 +422,11 @@ export function DownloadModal({
       return;
     }
 
-    if (exportFormat === 'PST') {
+    if (resourceKind === 'power_bi' && !itemIds.length) {
+      setError('Select workspace files to download.');
+      return;
+    }
+    if (exportFormat === 'PST' && resourceKind !== 'power_bi') {
       if (scope === 'selected' && itemIds.length === 0 && !(folderPaths && folderPaths.length > 0)) {
         setError('No items selected.');
         return;
@@ -477,7 +481,7 @@ export function DownloadModal({
     // (mailbox / entra_user). For file-family resources (SharePoint
     // sites today, OneDrive tomorrow) scope='all' means "download the
     // whole resource" — there's no workload axis to pick from.
-    const isFilesFamily = resourceKind === 'sharepoint_site';
+    const isFilesFamily = resourceKind === 'sharepoint_site' || resourceKind === 'power_bi';
     if (scope === 'all' && !isFilesFamily && workloads.size === 0) {
       setError('Select at least one workload.');
       return;
@@ -563,6 +567,10 @@ export function DownloadModal({
         {resourceKind === 'entra_directory' ? (
           <div className="modal-columns">
             <EntraDownloadForm onChange={setEntraSelection} />
+          </div>
+        ) : resourceKind === 'power_bi' ? (
+          <div className="modal-columns">
+            <p>Download {selectedCount} selected Power BI {selectedCount === 1 ? 'file' : 'files'} as ZIP.</p>
           </div>
         ) : resourceKind === 'sharepoint_site' ? (
           // SharePoint sites aren't mailboxes — the Mail/Contacts/Calendar

@@ -77,7 +77,7 @@ export function RestoreModal({ isOpen, onClose, itemIds, snapshotIds, itemName, 
   const [success, setSuccess] = useState<string | null>(null);
   const [entraSelection, setEntraSelection] = useState<EntraRestoreSelection | null>(null);
 
-  const isPowerBiItem = Boolean(itemType?.startsWith('POWER_BI'));
+  const isPowerBiItem = resourceKind === 'power_bi' || Boolean(itemType?.startsWith('POWER_BI'));
   // Power Platform coverage: canvas/model-driven apps, flows, and DLP policies.
   // Apps/flows need an environment picker when restoring to a different environment;
   // DLP is tenant-scoped so it only supports in-place replay.

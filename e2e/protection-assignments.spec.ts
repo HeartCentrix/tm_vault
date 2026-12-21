@@ -121,3 +121,32 @@ test('policy choices include later pages and a delayed preview cannot follow a t
   await expect(page.getByText('No resources found.')).toBeVisible();
   await expect(page.locator('.bulk-confirm-modal')).toHaveCount(0);
 });
+
+test('Protection gates new backup jobs independently of retained recovery history', async ({ page }) => {
+  await fixture(page);
+  const states = ['inaccessible', 'suspended', 'pending_deletion', 'RETRYING', 'PENDING', 'CANCELLING', 'unassigned', 'ready'];
+  await page.route('**/resources/by-type?*', route => {
+    const isUser = new URL(route.request().url()).searchParams.get('type') === 'ENTRA_USER';
+    const items = isUser ? states.map(name => ({
+      id: name, name, kind: 'entra_user', data: {}, usage: { size: 25 }, status: name,
+      last_backup: name === 'ready' ? null : '2026-04-01T00:00:00Z', last_backup_status: name.toUpperCase(),
+      protections: name === 'unassigned' ? null : [{ policy_id: policy.id }],
+    })) : [];
+    return route.fulfill({ json: { items, item_number: items.length } });
+  });
+  await page.goto(`/tenants/${tenant}/m365/protection`);
+  await page.locator('.resource-tab', { hasText: /^Users$/ }).click();
+  const rows = page.locator('.resources-table tbody tr');
+  await expect(rows).toHaveCount(states.length);
+  for (const [index, name] of states.entries()) {
+    const actions = rows.nth(index).locator('.actions-cell button');
+    if (name === 'ready') {
+      await expect(actions.first()).toBeEnabled();
+      await expect(actions.last()).toBeDisabled();
+    } else {
+      await expect(actions.first()).toBeDisabled();
+      await expect(actions.first()).toHaveAttribute('title', /.+/);
+      await expect(actions.last()).toBeEnabled();
+    }
+  }
+});
