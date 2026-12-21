@@ -8,7 +8,7 @@ const child = '20000000-0000-0000-0000-000000000002';
 const snapshot = '30000000-0000-0000-0000-000000000001';
 const routePath = `/tenants/${tenant}/m365/protection/recovery?resourceId=${resource}&tab=chats`;
 
-async function fixture(page: Page, { many = false, holdChatA }: { many?: boolean; holdChatA?: Promise<void> } = {}) {
+async function fixture(page: Page, { many = false, holdChatA, holdOlder }: { many?: boolean; holdChatA?: Promise<void>; holdOlder?: Promise<void> } = {}) {
   const requests: Array<{ path: string; method: string; body: any; query: URLSearchParams }> = [];
   await page.addInitScript(() => {
     localStorage.setItem('user', JSON.stringify({ id: 'qa-user', email: 'qa@example.invalid',
@@ -52,6 +52,8 @@ async function fixture(page: Page, { many = false, holdChatA }: { many?: boolean
         total: groups.length, page: pageNumber, size, hasMore: pageNumber * size < groups.length };
     } else if (path.endsWith('/chats')) {
       const chatId = url.searchParams.get('chatId');
+      const paged = chatId === 'chat-a' && !!holdOlder;
+      if (paged && url.searchParams.get('page') === '2') await holdOlder;
       if (chatId === 'chat-a' && holdChatA) await holdChatA;
       if (!chatId && url.searchParams.has('folder')) {
         data = { detail: { error: 'AMBIGUOUS_CHAT_PATH' } }; status = 400;
@@ -61,7 +63,7 @@ async function fixture(page: Page, { many = false, holdChatA }: { many?: boolean
           itemType: 'TEAMS_CHAT_MESSAGE', name: 'Sender', chatId: id, sender: 'Sender', chatTopic: 'Planning',
           body: `Message from ${id}`, bodyContentType: 'text', folderPath: 'chats/Planning', contentSize: 10,
           metadata: { chatId: id, raw: { body: { content: `Message from ${id}`, contentType: 'text' } } },
-          createdAt: '2026-11-01T10:00:00Z', isDeleted: false }], totalElements: 1, totalPages: 1, size: 50, number: 1 };
+          createdAt: '2026-11-01T10:00:00Z', isDeleted: false }], totalElements: paged ? 2 : 1, totalPages: paged ? 2 : 1, size: 50, number: 1 };
       }
     } else if (path.endsWith('/exports/chat/estimate')) data = { messages: 2, attachmentBytes: 0,
       estimatedZipBytes: 20, layoutMode: body?.chatId ? 'single_thread' : 'per_message', softCapExceeded: false, hardCapExceeded: false };
@@ -149,4 +151,27 @@ test('pagination appends a distinct conversation with a repeated display name', 
   expect(requests.some(request => request.path.endsWith('/chats/groups') && request.query.get('page') === '2')).toBe(true);
   await page.locator('.folder-item.has-check').last().locator('.folder-name-btn').click();
   await expect(page.locator('.chat-item-text')).toContainText('Message from chat-500');
+});
+
+test('switching chats while loading older messages clears the old progress indicator', async ({ page }) => {
+  let release!: () => void;
+  const holdOlder = new Promise<void>(resolve => { release = resolve; });
+  await fixture(page, { holdOlder });
+  const late = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/chats') && url.searchParams.get('page') === '2';
+  });
+  try {
+    await page.goto(routePath);
+    await expect(page.getByText('Loading older messages…')).toBeVisible();
+    await page.locator('.folder-item.has-check').nth(1).locator('.folder-name-btn').click();
+    await expect(page.locator('.chat-item-text')).toContainText('Message from chat-b');
+    await expect(page.getByText('Loading older messages…')).toHaveCount(0);
+    await expect(page.getByText('Start of conversation')).toBeVisible();
+  } finally {
+    release();
+  }
+  await late;
+  await expect(page.locator('.chat-item-text')).toHaveCount(1);
+  await expect(page.locator('.chat-item-text')).toContainText('Message from chat-b');
 });

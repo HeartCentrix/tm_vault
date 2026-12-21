@@ -6903,8 +6903,10 @@ export default function Recovery() {
   const [archiveFolderChecked, setArchiveFolderChecked] = useState<Set<string>>(new Set());
   const [archiveFolders, setArchiveFolders] = useState<SnapshotFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
-  // Left-panel folders pagination — 50 at a time, infinite-scroll appends.
-  const [foldersPage, setFoldersPage] = useState<number>(1);
+  // Appends reuse the exact snapshot, item type and page size of page one.
+  const folderCursor = useRef<{
+    snapId: string; itemType: string | undefined; size: number; page: number; busy: boolean;
+  } | null>(null);
   const [foldersHasMore, setFoldersHasMore] = useState<boolean>(false);
   const [foldersLoadingMore, setFoldersLoadingMore] = useState<boolean>(false);
   const folderListRef = useRef<HTMLDivElement | null>(null);
@@ -7234,6 +7236,8 @@ export default function Recovery() {
 
   useEffect(() => {
     if (!selectedResource) {
+      contentSnapshotsKeyRef.current++;
+      setSnapshotsLoading(false);
       setSnapshots([]);
       setSelectedSnapshotId('');
       setContentSnapshots(null);
@@ -7455,16 +7459,28 @@ export default function Recovery() {
   // requestKeyRef, and scroll the list back to the top so the user doesn't
   // land mid-page on the previous filter's scroll position.
   useEffect(() => {
-    if (!selectedSnapshotId || !selectedResource || !activeContentType) {
-      // Bump the request key so an in-flight fetch for the view being
-      // torn down can't land later and repopulate the cleared list.
-      requestKeyRef.current++;
+    // The previous page's finally callback is ignored once its key expires.
+    // Retire its progress indicator at the same time as the request.
+    function startView() {
+      setLoadingMore(false);
+      setItemPage(1);
+      chatsAutoScrolledRef.current = '';
+      return ++requestKeyRef.current;
+    }
+    function clearItems(waiting: boolean) {
+      startView();
       lastItemsViewKeyRef.current = '';
       setRecoveryItems([]);
       setItemCount(0);
       setItemTotalPages(1);
       setHasMore(false);
-      setItemPage(1);
+      setItemsLoading(waiting);
+    }
+
+    if (!selectedSnapshotId || !selectedResource || !activeContentType) {
+      // Bump the request key so an in-flight fetch for the view being
+      // torn down can't land later and repopulate the cleared list.
+      clearItems(false);
       return;
     }
 
@@ -7473,14 +7489,7 @@ export default function Recovery() {
     // the same events through the generic /items endpoint — saves one
     // network round trip per calendar-tab open.
     if (activeContentType === 'calendar') {
-      requestKeyRef.current++;
-      lastItemsViewKeyRef.current = '';
-      setRecoveryItems([]);
-      setItemCount(0);
-      setItemTotalPages(1);
-      setHasMore(false);
-      setItemPage(1);
-      setItemsLoading(false);
+      clearItems(false);
       return;
     }
 
@@ -7489,7 +7498,7 @@ export default function Recovery() {
     // is stale, so don't fetch. The effect re-runs when the new resolver
     // lands (contentSnapshots is in the deps).
     if (contentSnapshots?.resourceId && contentSnapshots.resourceId !== selectedResource.id) {
-      lastItemsViewKeyRef.current = '';
+      clearItems(true);
       return;
     }
 
@@ -7499,7 +7508,7 @@ export default function Recovery() {
     // arrives in the next commit with the right id. Firing here was one
     // source of doubled /mail requests per selection.
     if (pendingSnapSwapRef.current && pendingSnapSwapRef.current !== selectedSnapshotId) {
-      lastItemsViewKeyRef.current = '';
+      clearItems(true);
       return;
     }
     pendingSnapSwapRef.current = null; // swap observed (or none pending)
@@ -7521,14 +7530,7 @@ export default function Recovery() {
         // No chats snapshot for this resource — same empty state as
         // having no snapshot selected. The folders effect won't fetch
         // (same null derivation), so readiness would never arrive.
-        requestKeyRef.current++;
-        lastItemsViewKeyRef.current = '';
-        setRecoveryItems([]);
-        setItemCount(0);
-        setItemTotalPages(1);
-        setHasMore(false);
-        setItemPage(1);
-        setItemsLoading(false);
+        clearItems(false);
         return true;
       }
       if (foldersReadyKey !== `${foldersSnapId}|${activeContentType}`) {
@@ -7538,14 +7540,7 @@ export default function Recovery() {
         // auto-selected chat), re-running us exactly once. The identity
         // is derived from the resolver, NOT `${selectedSnapshotId}|tab`,
         // because selectedSnapshotId lags the resolver transiently.
-        requestKeyRef.current++;
-        lastItemsViewKeyRef.current = '';
-        setRecoveryItems([]);
-        setItemCount(0);
-        setItemTotalPages(1);
-        setHasMore(false);
-        setItemPage(1);
-        setItemsLoading(true);
+        clearItems(true);
         return true;
       }
       return false;
@@ -7583,8 +7578,7 @@ export default function Recovery() {
     if (lastItemsViewKeyRef.current === viewKey) return;
     lastItemsViewKeyRef.current = viewKey;
 
-    const myKey = ++requestKeyRef.current;
-    setItemPage(1);
+    const myKey = startView();
 
     // SWR: serve a revisit instantly from the per-session cache, then let
     // the fetch below revalidate in the background. Search results are
@@ -7603,6 +7597,7 @@ export default function Recovery() {
           // conversation and re-arm the top-edge paginator.
           chatsAutoScrolledRef.current = '';
           requestAnimationFrame(() => {
+            if (myKey !== requestKeyRef.current) return;
             const el = itemListRef.current;
             if (el) el.scrollTop = el.scrollHeight;
             chatsAutoScrolledRef.current = `${selectedSnapshotId}|${activeContentType}`;
@@ -7615,6 +7610,7 @@ export default function Recovery() {
           itemListRef.current.scrollTop = 0;
         }
       } else {
+        setHasMore(false);
         setItemsLoading(true);
         if (itemListRef.current) itemListRef.current.scrollTop = 0;
       }
@@ -7678,6 +7674,7 @@ export default function Recovery() {
         if (isChats) {
           chatsAutoScrolledRef.current = '';  // disarm while re-loading
           requestAnimationFrame(() => {
+            if (myKey !== requestKeyRef.current) return;
             const el = itemListRef.current;
             if (el) el.scrollTop = el.scrollHeight;
             chatsAutoScrolledRef.current = `${selectedSnapshotId}|${activeContentType}`;
@@ -7820,6 +7817,7 @@ export default function Recovery() {
           const olderReversed = [...data.content].reverse();
           setRecoveryItems(prev => [...olderReversed, ...prev]);
           requestAnimationFrame(() => {
+            if (myKey !== requestKeyRef.current) return;
             const el2 = itemListRef.current;
             if (el2) el2.scrollTop = prevScrollTop + (el2.scrollHeight - prevScrollHeight);
             // Keep auto-bumping while the list still doesn't overflow
@@ -7854,7 +7852,7 @@ export default function Recovery() {
   //      we'd fire in a loop.
   const handleItemListScroll = useCallback(() => {
     const el = itemListRef.current;
-    if (!el || loadingMore || !hasMore) return;
+    if (!el || itemsLoading || loadingMore || !hasMore) return;
     const isChats = activeContentType === 'chats';
     if (isChats) {
       const marker = `${selectedSnapshotId}|${activeContentType}`;
@@ -7865,7 +7863,7 @@ export default function Recovery() {
       const remaining = el.scrollHeight - (el.scrollTop + el.clientHeight);
       if (remaining <= 200) setItemPage(p => p + 1);
     }
-  }, [loadingMore, hasMore, activeContentType, selectedSnapshotId]);
+  }, [itemsLoading, loadingMore, hasMore, activeContentType, selectedSnapshotId]);
 
   // Clear preview + drop EVERY form of selection (item-level checkboxes
   // AND folder-level bulk-select) when the snapshot, tab, or active
@@ -7907,15 +7905,22 @@ export default function Recovery() {
   // right id. The requestKey is kept as a safety net for edge cases (e.g.
   // overlapping resource switches).
   useEffect(() => {
+    function stopFolderLoad() {
+      folderCursor.current = null;
+      foldersKeyRef.current++;
+      foldersInflightRef.current = '';
+      setFoldersLoading(false);
+    }
+    setFoldersLoadingMore(false);
     setFolders([]);
     setCollapsedFolders(new Set());
-    setFoldersPage(1);
     setFoldersHasMore(false);
     // Don't reset selectedFolder here — the URL-sync effect is the
     // single source of truth for that value now. Resetting would
     // clobber a restored folder when the user presses browser back.
 
     if (activeContentType === 'calendar') {
+      stopFolderLoad();
       return;
     }
     // The resolver payload still belongs to a previously-selected
@@ -7923,6 +7928,7 @@ export default function Recovery() {
     // it here would refetch the OLD resource's folders during the
     // transition. The effect re-runs when the new resolver lands.
     if (contentSnapshots?.resourceId && selectedResource && contentSnapshots.resourceId !== selectedResource.id) {
+      stopFolderLoad();
       return;
     }
     // Tier 2 (USER_MAIL / USER_ONEDRIVE / …) ships a resolver
@@ -7950,6 +7956,7 @@ export default function Recovery() {
       || entry?.snapshotId
       || (isDirectMailbox ? selectedSnapshotId : null);
     if (!snapId) {
+      stopFolderLoad();
       return;
     }
 
@@ -7965,7 +7972,6 @@ export default function Recovery() {
     if (cached) {
       setFolders(cached.folders);
       setFoldersHasMore(cached.hasMore);
-      setFoldersPage(1);
       if (activeContentType === 'chats') {
         const selection = initialChatSelection(cached.folders, searchParams.get('chatId'), searchParams.get('folder'));
         setSelectedChatId(selection.chatId);
@@ -8013,7 +8019,8 @@ export default function Recovery() {
     const firstPageSize = 500;
 
     const myKey = ++foldersKeyRef.current;
-    if (!cached) setFoldersLoading(true);
+    folderCursor.current = { snapId, itemType: itemTypeForFolders, size: firstPageSize, page: 1, busy: false };
+    setFoldersLoading(!cached);
     SnapshotService.getFolders(snapId, itemTypeForFolders, 1, firstPageSize)
       .then((resp) => {
         const data = resp.content;
@@ -8029,7 +8036,6 @@ export default function Recovery() {
         if (!cached) {
           setFolders(folderList);
           setFoldersHasMore(!!resp.hasMore);
-          setFoldersPage(1);
           // Chats tab: no "All" — auto-pick the top chat so the message list
           // opens on real content instead of an aggregate view.
           if (activeContentType === 'chats') {
@@ -8062,42 +8068,18 @@ export default function Recovery() {
       });
   }, [contentSnapshots, activeContentType, selectedSnapshotId, tabSnapshots, selectedResource?.kind, selectedResource?.id]);
 
-  // Infinite-scroll append: when foldersPage advances (driven by the
-  // scroll handler below), fetch the next page and append to the tree.
-  useEffect(() => {
-    if (foldersPage <= 1) return;
-    const entry = contentSnapshots?.byContent[activeContentType as ContentTab];
-    const kind = selectedResource?.kind;
-    const isDirectMailbox = kind === 'mailbox' || kind === 'shared_mailbox' || kind === 'room_mailbox';
-    // Same version-aware derivation as the first-page fetch above —
-    // page 2 of the tree must come from the snapshot page 1 came from.
-    const isTabScopedSelection = !!selectedSnapshotId
-      && tabSnapshots.some(s => s.id === selectedSnapshotId);
-    const snapId = (isTabScopedSelection ? selectedSnapshotId : null)
-      || entry?.snapshotId
-      || (isDirectMailbox ? selectedSnapshotId : null);
-    if (!snapId) return;
-    const inflightKey = `${snapId}|${activeContentType}|${foldersPage}`;
-    if (foldersInflightRef.current === inflightKey) return;
-    foldersInflightRef.current = inflightKey;
-    // Same item_type routing as the first-page fetch above so
-    // infinite-scroll loads append the correct Tier-2 siblings.
-    const TYPE_BY_TAB_2: Record<string, string | undefined> = {
-      mail: 'EMAIL',
-      chats: 'TEAMS_CHAT_MESSAGE',
-      calendar: 'CALENDAR_EVENT',
-      contacts: 'USER_CONTACT',
-      archive: 'ARCHIVE_ITEM',
-      onedrive: 'ONEDRIVE_FILE',
-    };
-    const itemTypeForMore = TYPE_BY_TAB_2[activeContentType];
+  const handleFolderListScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const cursor = folderCursor.current;
+    if (!cursor || cursor.busy || foldersLoading || !foldersHasMore) return;
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight < el.scrollHeight - 80) return;
 
-    // Match the first-page size on subsequent infinite-scroll fetches.
-    // Mostly a safety net since 500 covers virtually every tenant.
-    const nextPageSize = 500;
+    cursor.busy = true;
     setFoldersLoadingMore(true);
-    SnapshotService.getFolders(snapId, itemTypeForMore, foldersPage, nextPageSize)
+    SnapshotService.getFolders(cursor.snapId, cursor.itemType, cursor.page + 1, cursor.size)
       .then((resp) => {
+        if (cursor !== folderCursor.current) return;
+        cursor.page++;
         setFolders((prev) => {
           const seen = new Set(prev.map(f => f.chatId ?? f.path));
           const appended = resp.content.filter(f => !seen.has(f.chatId ?? f.path));
@@ -8107,21 +8089,11 @@ export default function Recovery() {
       })
       .catch(console.error)
       .finally(() => {
+        if (cursor !== folderCursor.current) return;
+        cursor.busy = false;
         setFoldersLoadingMore(false);
-        foldersInflightRef.current = '';
       });
-  }, [foldersPage, contentSnapshots, activeContentType, selectedSnapshotId, tabSnapshots, selectedResource?.kind]);
-
-  // Scroll handler — near the bottom of the folder list, advance page.
-  const handleFolderListScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    if (foldersLoading || foldersLoadingMore || !foldersHasMore) return;
-    const el = e.currentTarget;
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 80) {
-      setFoldersPage(p => p + 1);
-    }
-  }, [foldersLoading, foldersLoadingMore, foldersHasMore]);
-
-
+  }, [foldersLoading, foldersHasMore]);
 
   const handleResourceSelect = (resource: ResourceWithBackups) => {
     if (selectedResource?.id === resource.id) {
@@ -8985,7 +8957,7 @@ export default function Recovery() {
                     <span>Loading older messages…</span>
                   </div>
                 )}
-                {activeContentType === 'chats' && !loadingMore && !hasMore && recoveryItems.length > 0 && (
+                {activeContentType === 'chats' && !itemsLoading && !loadingMore && !hasMore && recoveryItems.length > 0 && (
                   <div className="item-list-end">Start of conversation</div>
                 )}
                 {itemsLoading ? (
@@ -9081,7 +9053,7 @@ export default function Recovery() {
                         the visible count trails the total — happens when
                         the server caps page count. Lets the user know we
                         hit the end rather than looking like a stuck load. */}
-                {activeContentType !== 'chats' && !loadingMore && !hasMore && recoveryItems.length > 0 && recoveryItems.length < itemCount && (
+                {activeContentType !== 'chats' && !itemsLoading && !loadingMore && !hasMore && recoveryItems.length > 0 && recoveryItems.length < itemCount && (
                   <div className="item-list-end">End of list</div>
                 )}
               </div>
