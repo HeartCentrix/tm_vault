@@ -2998,7 +2998,7 @@ function OneDriveTable({
   items, folders, view, selectedFolder, onOpenFolder,
   selectedItems, onToggleItem, onSelectAll, allChecked, allIndeterminate,
   onFolderCheck, folderBusy, folderSelected,
-  snapshotId, sort, onSortChange,
+  snapshotId, sort, onSortChange, emptyLabel,
 }: {
   items: RecoveryItem[];
   folders: Array<{ path: string; count: number }>;
@@ -3016,6 +3016,7 @@ function OneDriveTable({
   folderBusy: Set<string>;
   folderSelected: Set<string>;
   snapshotId: string | null;
+  emptyLabel: string;
   sort: OneDriveSort;
   onSortChange: (next: OneDriveSort) => void;
 }) {
@@ -3074,6 +3075,9 @@ function OneDriveTable({
       </div>
 
       <div className="od-table-body">
+        {!items.length && !subFolders.length && (
+          <div className="empty-state" role="status"><p>{emptyLabel}</p></div>
+        )}
         {subFolders.map(sf => {
           const busy = folderBusy.has(sf.fullPath);
           const checked = folderSelected.has(sf.fullPath);
@@ -6858,6 +6862,8 @@ export default function Recovery() {
   const [snapshots, setSnapshots] = useState<SnapshotItem[]>([]);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>('');
   const [snapshotsLoading, setSnapshotsLoading] = useState(false);
+  const [snapshotRetry, setSnapshotRetry] = useState(0);
+  const [resolverFailed, setResolverFailed] = useState(false);
 
   // Active tab inside GroupTeamsView (M365 Groups / Entra Groups /
   // Teams Channels). Lifted into the parent so the Download / Recover
@@ -6903,6 +6909,8 @@ export default function Recovery() {
   const [archiveFolderChecked, setArchiveFolderChecked] = useState<Set<string>>(new Set());
   const [archiveFolders, setArchiveFolders] = useState<SnapshotFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
+  const [folderLoadFailed, setFolderLoadFailed] = useState(false);
+  const [folderRetry, setFolderRetry] = useState(0);
   // Appends reuse the exact snapshot, item type and page size of page one.
   const folderCursor = useRef<{
     snapId: string; itemType: string | undefined; size: number; page: number; busy: boolean;
@@ -7070,6 +7078,8 @@ export default function Recovery() {
   // incorrectly fetch a second page the user never asked for.
   const chatsAutoScrolledRef = useRef<string>('');
   const [itemsLoading, setItemsLoading] = useState(false);
+  const [itemLoadError, setItemLoadError] = useState<string | null>(null);
+  const [itemRetry, setItemRetry] = useState(0);
   const [itemCount, setItemCount] = useState(0);
   const [itemPage, setItemPage] = useState(1);
   // Total page count is still tracked for the hasMore gate (`itemPage <
@@ -7256,6 +7266,7 @@ export default function Recovery() {
     setPinnedVersionAt(null);
     setPinnedVersionFor(null);
     setSnapshotsLoading(true);
+    setResolverFailed(false);
     const myKey = ++contentSnapshotsKeyRef.current;
     Promise.all([
       // Sparkline needs the historical snapshot list (date + size). For
@@ -7276,7 +7287,11 @@ export default function Recovery() {
         if (myKey !== contentSnapshotsKeyRef.current) return; // stale — a newer resource was selected
         const snapList = list.content || [];
         setSnapshots(snapList);
-        setContentSnapshots(content as any);
+        setContentSnapshots(content);
+        if (selectedResource.kind === 'entra_user' && !content) {
+          setResolverFailed(true);
+          return;
+        }
         // Auto-seed selectedSnapshotId for kinds that don't flow through
         // the M365 content-snapshot resolver (Azure DB / VM / SharePoint
         // / Power BI). Without this the Download / Recover buttons stay
@@ -7297,7 +7312,7 @@ export default function Recovery() {
       .finally(() => {
         if (myKey === contentSnapshotsKeyRef.current) setSnapshotsLoading(false);
       });
-  }, [selectedResource]);
+  }, [selectedResource, snapshotRetry]);
 
   // Resolver entry for the active tab (null on non-M365 kinds and on
   // tabs with nothing backed up yet).
@@ -7306,6 +7321,14 @@ export default function Recovery() {
       && (CONTENT_TABS as string[]).includes(activeContentType as string))
     ? contentSnapshots.byContent[activeContentType as ContentTab]
     : null;
+
+  // Direct mailboxes have their own timeline. Only a resolved user tab
+  // can authoritatively say that no child backup exists. Preserve access
+  // to the archive rail even when there is no primary mailbox.
+  const missingTab = selectedResource?.kind === 'entra_user'
+    && contentSnapshots?.resourceId === selectedResource.id
+    && !activeContentEntry
+    && !((activeContentType === 'mail' || activeContentType === 'contacts') && contentSnapshots.byContent.archive);
 
   // The snapshots the ACTIVE TAB can legally be pointed at — i.e. the
   // timeline of the Tier-2 child that actually holds this content type.
@@ -7336,6 +7359,7 @@ export default function Recovery() {
   // Tier-1 direct mailboxes, Azure DB / VM / SharePoint / Power BI all
   // own their snapshots directly and have nothing to filter by.
   const tabSnapshots = useMemo(() => {
+    if (missingTab || resolverFailed) return [];
     const childId = activeContentEntry?.childResourceId;
     if (!childId) return snapshots;
     const scoped = snapshots.filter(s => s.resourceId === childId);
@@ -7358,7 +7382,7 @@ export default function Recovery() {
     // picker on a tab with no listable snapshots is honest; offering another
     // surface's snapshots is not.
     return withShown;
-  }, [snapshots, activeContentEntry?.childResourceId, activeContentEntry?.snapshotId]);
+  }, [missingTab, resolverFailed, snapshots, activeContentEntry?.childResourceId, activeContentEntry?.snapshotId]);
 
   // Map a pinned recovery point onto THIS tab's timeline: the newest of
   // its snapshots that is not newer than the pin (see
@@ -7407,16 +7431,10 @@ export default function Recovery() {
     // this run's selectedSnapshotId is transient" apart from "no resolver
     // for this tab — selectedSnapshotId is authoritative".
     pendingSnapSwapRef.current = target;
-    // Only propagate the resolver's choice when it actually has one —
-    // otherwise leave selectedSnapshotId alone. Non-M365 resources
-    // (Azure DB, VM, SharePoint, Power BI) use contentSnapshots with
-    // every byContent key set to null, which used to blank the toolbar's
-    // auto-select and keep Download disabled.
-    if (target) {
-      setSelectedSnapshotId(target);
-    }
+    if (missingTab) setSelectedSnapshotId('');
+    else if (target) setSelectedSnapshotId(target);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contentSnapshots, activeContentType, tabSnapshots, pinnedVersionAt, pinnedVersionFor, resolvePinnedSnapshot]);
+  }, [missingTab, contentSnapshots, activeContentType, tabSnapshots, pinnedVersionAt, pinnedVersionFor, resolvePinnedSnapshot]);
 
   // Version dropdown pick. Stores the point in time (see
   // pinnedVersionAt) as well as switching to the id, so the choice
@@ -7462,6 +7480,7 @@ export default function Recovery() {
     // The previous page's finally callback is ignored once its key expires.
     // Retire its progress indicator at the same time as the request.
     function startView() {
+      setItemLoadError(null);
       setLoadingMore(false);
       setItemPage(1);
       chatsAutoScrolledRef.current = '';
@@ -7477,7 +7496,7 @@ export default function Recovery() {
       setItemsLoading(waiting);
     }
 
-    if (!selectedSnapshotId || !selectedResource || !activeContentType) {
+    if (missingTab || !selectedSnapshotId || !selectedResource || !activeContentType) {
       // Bump the request key so an in-flight fetch for the view being
       // torn down can't land later and repopulate the cleared list.
       clearItems(false);
@@ -7630,7 +7649,6 @@ export default function Recovery() {
         // Teams/WhatsApp. Initial page is visually "the most recent
         // window of the conversation".
         const content = isChats ? [...data.content].reverse() : data.content;
-        if (isChats && myKey === requestKeyRef.current) setInlineDownloadError(null);
         // Cache write happens BEFORE the staleness guard on purpose: the
         // payload is keyed by its own request identity, so even a slow
         // response for a since-abandoned view correctly warms the cache
@@ -7693,11 +7711,12 @@ export default function Recovery() {
       .catch((error) => {
         if (myKey !== requestKeyRef.current) return;
         console.error('Failed to load items:', error);
-        if (isChats) setInlineDownloadError(error instanceof Error ? error.message : 'Could not load this conversation.');
         // A failed background revalidate keeps the cached view — the
         // user already has meaningful content on screen.
         if (!cached) {
           setRecoveryItems([]);
+          setItemCount(0);
+          setItemLoadError(isChats && error instanceof Error ? error.message : 'Could not load items for this recovery point.');
           // Release the idempotency claim so the next effect run can
           // retry this view. Without this, a transient network/500 left
           // the panel empty with NO auto-retry until the user changed
@@ -7715,7 +7734,7 @@ export default function Recovery() {
     // foldersLoading is deliberately NOT a dep: it caused a second
     // identical items fetch when it flipped false. foldersReadyKey (set
     // once per folder identity) replaced it for the chats gate.
-  }, [selectedSnapshotId, selectedResource, activeContentType, selectedFolder, selectedChatId, itemSearch, oneDriveView, oneDriveSort, foldersReadyKey, contentSnapshots, archiveSelected, archiveFolder]);
+  }, [missingTab, itemRetry, selectedSnapshotId, selectedResource, activeContentType, selectedFolder, selectedChatId, itemSearch, oneDriveView, oneDriveSort, foldersReadyKey, contentSnapshots, archiveSelected, archiveFolder]);
 
   // Load the archive's real folder list (full nested paths) so the Online
   // Archive section renders its retained folder hierarchy instead of one flat
@@ -7912,6 +7931,7 @@ export default function Recovery() {
       setFoldersLoading(false);
     }
     setFoldersLoadingMore(false);
+    setFolderLoadFailed(false);
     setFolders([]);
     setCollapsedFolders(new Set());
     setFoldersHasMore(false);
@@ -8055,6 +8075,7 @@ export default function Recovery() {
       .catch((err) => {
         if (myKey !== foldersKeyRef.current) return;
         console.error(err);
+        if (!cached) setFolderLoadFailed(true);
         // Unblock the chats items gate even on failure — mirrors the old
         // behavior where foldersLoading flipped false and items proceeded
         // with the aggregate (folder='all') view.
@@ -8066,7 +8087,7 @@ export default function Recovery() {
           foldersInflightRef.current = '';
         }
       });
-  }, [contentSnapshots, activeContentType, selectedSnapshotId, tabSnapshots, selectedResource?.kind, selectedResource?.id]);
+  }, [folderRetry, contentSnapshots, activeContentType, selectedSnapshotId, tabSnapshots, selectedResource?.kind, selectedResource?.id]);
 
   const handleFolderListScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const cursor = folderCursor.current;
@@ -8577,6 +8598,38 @@ export default function Recovery() {
         );
       }
       function renderContentPanels() {
+        if (snapshotsLoading) return <div className="loading-container" role="status">Loading recovery points…</div>;
+        if (resolverFailed) return (
+          <div className="empty-state" role="alert">
+            <p>Could not load recovery points for this resource.</p>
+            <button type="button" onClick={() => setSnapshotRetry(n => n + 1)}>Retry recovery points</button>
+          </div>
+        );
+        if (missingTab) return (
+          <div className="empty-state" role="status">
+            <p>No {CONTENT_TAB_LABELS[activeContentType as ContentTab]} backup is available for this resource.</p>
+          </div>
+        );
+        const folderFailure = folderLoadFailed && (
+          <div className="folder-empty" role="alert">
+            <p>{activeContentType === 'chats' ? 'Could not load conversations.' : 'Could not load folders.'}</p>
+            <button type="button" onClick={() => setFolderRetry(n => n + 1)}>Retry folder list</button>
+          </div>
+        );
+        const loadFailure = itemLoadError && (
+          <div className="empty-state" role="alert">
+            <p>{itemLoadError}</p>
+            <button type="button" onClick={() => setItemRetry(n => n + 1)}>Retry loading items</button>
+          </div>
+        );
+        function emptyMessage() {
+          if (itemSearch) return `No items match “${itemSearch}”`;
+          if (activeContentType === 'chats') return selectedChatId
+            ? 'No messages in this conversation at this recovery point.'
+            : 'No messages at this recovery point.';
+          if (selectedFolder && selectedFolder !== 'all') return 'This folder is empty at this recovery point.';
+          return activeContentType === 'contacts' ? 'No contacts at this recovery point.' : 'No messages at this recovery point.';
+        }
         function renderFolderItemsPanel() {
           return <>
             {/* Left Panel: tab-aware groupings.
@@ -8746,9 +8799,11 @@ export default function Recovery() {
                           </div>
                         );
                       })}
-                      {!foldersLoading && visibleFolders.length === 0 && (
-                        <div className="folder-empty"><p>{q ? 'No matching folders' : 'No folders found'}</p></div>
-                      )}
+                      {folderFailure || (!foldersLoading && visibleFolders.length === 0 && (
+                        <div className="folder-empty"><p>{isChats
+                          ? (q ? 'No matching conversations' : 'No conversations at this recovery point.')
+                          : (q ? 'No matching folders' : 'No folders found')}</p></div>
+                      ))}
                     </>
                   );
                 })()}
@@ -8965,14 +9020,8 @@ export default function Recovery() {
                     <div className="spinner" />
                     <p>Loading items...</p>
                   </div>
-                ) : recoveryItems.length === 0 ? (
-                  <div className="empty-state">
-                    {/* Name the query when there is one — "No items
-                            found" over a search that IS filtering the
-                            left rail reads as "your backup is empty"
-                            (QA TMV-012). */}
-                    <p>{itemSearch ? `No items match “${itemSearch}”` : 'No items found'}</p>
-                  </div>
+                ) : loadFailure ? loadFailure : recoveryItems.length === 0 ? (
+                  <div className="empty-state" role="status"><p>{emptyMessage()}</p></div>
                 ) : (
                   (() => {
                     // Item-level types still flow through (server returns
@@ -9107,6 +9156,7 @@ export default function Recovery() {
                 Recent) + full-width file table. No right preview panel. */
             <>
               <div className="panel-left od-panel-left">
+                {folderFailure}
                 <OneDriveLeftPanel
                   view={oneDriveView}
                   setView={(v) => {
@@ -9173,13 +9223,17 @@ export default function Recovery() {
                 </div>
                 {itemsLoading ? (
                   <div className="loading-container"><div className="spinner" /><p>Loading files...</p></div>
-                ) : (
+                ) : loadFailure || (
                   <div
                     className="item-list od-list"
                     ref={itemListRef}
                     onScroll={handleItemListScroll}
                   >
                     <OneDriveTable
+                      emptyLabel={itemSearch ? `No files match “${itemSearch}”`
+                        : oneDriveView === 'recent' ? 'No recent files at this recovery point.'
+                        : foldersLoading ? 'Loading folders…' : folderLoadFailed ? 'Folder contents unavailable.'
+                        : 'This folder is empty at this recovery point.'}
                       items={recoveryItems}
                       folders={folders}
                       view={oneDriveView}
@@ -9301,7 +9355,7 @@ export default function Recovery() {
                     OneDrive. Calendar shows events in the month view; chats
                     render inline in the middle panel; OneDrive uses the full
                     width for its Drive-style table. */}
-          {!['chats', 'calendar', 'onedrive'].includes(activeContentType) && (
+          {!snapshotsLoading && !resolverFailed && !missingTab && !['chats', 'calendar', 'onedrive'].includes(activeContentType) && (
             <div className="panel-right">
               {selectedItem
                 ? <ItemPreview item={selectedItem} />
@@ -9519,8 +9573,8 @@ export default function Recovery() {
               // sends item ids only, so acting now would export part of the folder).
               selectedCount={selectionPending.length ? 0 : selectionScope.count}
               downloadError={inlineDownloadError || downloadError}
-              downloadDisabled={inlineDownloadRunning || selectionPending.length > 0}
-              recoverDisabled={toolbarIsChat || groupMailTab || selectionPending.length > 0}
+              downloadDisabled={missingTab || resolverFailed || inlineDownloadRunning || selectionPending.length > 0}
+              recoverDisabled={missingTab || resolverFailed || toolbarIsChat || groupMailTab || selectionPending.length > 0}
               // Microsoft refuses app-only creation of group conversation threads (403), so a
               // restore cannot work; Download still exports them.
               recoverNote={groupMailTab ? 'Group conversations can be downloaded, not restored' : undefined}

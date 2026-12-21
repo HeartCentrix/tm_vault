@@ -175,3 +175,56 @@ test('switching chats while loading older messages clears the old progress indic
   await expect(page.locator('.chat-item-text')).toHaveCount(1);
   await expect(page.locator('.chat-item-text')).toContainText('Message from chat-b');
 });
+
+test('an unbacked tab never queries the previous tab’s snapshot', async ({ page }) => {
+  const requests = await fixture(page);
+  await page.goto(routePath);
+  await expect(page.locator('.chat-item-text')).toContainText('Message from chat-a');
+  await page.locator('.content-tab').filter({ hasText: 'Mail' }).click();
+  await expect(page.getByText('No Mail backup is available for this resource.')).toBeVisible();
+  await expect(page.locator('.chat-item-text')).toHaveCount(0);
+  await page.locator('.content-tab').filter({ hasText: 'Chats' }).click();
+  await expect(page.locator('.chat-item-text')).toContainText('Message from chat-a');
+  expect(requests.filter(r => r.path.endsWith('/mail') || r.query.get('item_type') === 'EMAIL')).toHaveLength(0);
+});
+
+test('a failed conversation can be retried and is distinct from an empty backup', async ({ page }) => {
+  await fixture(page);
+  let attempts = 0;
+  await page.route('**/snapshots/*/chats?*', route => {
+    attempts++;
+    return attempts === 1
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: { content: [], totalElements: 0, totalPages: 1, number: 1, size: 50 } });
+  });
+  await page.goto(routePath);
+  await expect(page.locator('.item-list [role="alert"]')).toContainText('Failed to fetch messages');
+  await expect(page.getByText('No items found')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Retry loading items' }).click();
+  await expect(page.getByText('No messages in this conversation at this recovery point.')).toBeVisible();
+  await expect(page.locator('.item-list [role="alert"]')).toHaveCount(0);
+  expect(attempts).toBe(2);
+});
+
+test('an unavailable recovery point lookup can be retried without changing tabs', async ({ page }) => {
+  const requests = await fixture(page);
+  await page.route('**/content-snapshots', route => route.fulfill({ status: 503, json: {} }));
+  await page.goto(routePath);
+  await expect(page.getByText('Could not load recovery points for this resource.')).toBeVisible();
+  expect(requests.filter(r => r.path.endsWith('/chats'))).toHaveLength(0);
+  await page.unroute('**/content-snapshots');
+  await page.getByRole('button', { name: 'Retry recovery points' }).click();
+  await expect(page.locator('.chat-item-text')).toContainText('Message from chat-a');
+});
+
+test('a failed folder list can be reloaded without claiming the conversation list is empty', async ({ page }) => {
+  await fixture(page);
+  await page.route('**/chats/groups?*', route => route.fulfill({ status: 503, json: {} }));
+  await page.goto(routePath);
+  await expect(page.getByText('Could not load conversations.')).toBeVisible();
+  await expect(page.getByText('No conversations at this recovery point.')).toHaveCount(0);
+  await page.unroute('**/chats/groups?*');
+  await page.getByRole('button', { name: 'Retry folder list' }).click();
+  await expect(page.locator('.folder-item.has-check')).toHaveCount(2);
+  await expect(page.getByText('Could not load conversations.')).toHaveCount(0);
+});
