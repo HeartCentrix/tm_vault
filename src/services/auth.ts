@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 export interface User {
@@ -81,25 +82,25 @@ class AuthService {
 
   async getMicrosoftLoginUrl(): Promise<MicrosoftAuthUrlResponse> {
     const res = await fetch(API.AUTH.LOGIN_URL);
-    if (!res.ok) throw new Error(`Failed to get login URL: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get login URL');
     return res.json();
   }
 
   async getDatasourceUrl(): Promise<MicrosoftAuthUrlResponse> {
     const res = await fetch(API.AUTH.DATASOURCE_URL);
-    if (!res.ok) throw new Error(`Failed to get datasource URL: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get datasource URL');
     return res.json();
   }
 
   async getAzureDatasourceUrl(): Promise<MicrosoftAuthUrlResponse> {
     const res = await fetch(API.AUTH.AZURE_DATASOURCE_URL);
-    if (!res.ok) throw new Error(`Failed to get Azure datasource URL: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get Azure datasource URL');
     return res.json();
   }
 
   async getPowerBIConnectUrl(tenantId: string): Promise<MicrosoftAuthUrlResponse> {
     const res = await fetch(API.AUTH.POWER_BI_URL(tenantId));
-    if (!res.ok) throw new Error(`Failed to get Power BI connect URL: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get Power BI connect URL');
     return res.json();
   }
 
@@ -123,7 +124,7 @@ class AuthService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, state }),
     });
-    if (!res.ok) throw new Error(`Datasource callback failed: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Datasource callback failed');
     return res.json();
   }
 
@@ -150,7 +151,7 @@ class AuthService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, state }),
     });
-    if (!res.ok) throw new Error(`Azure datasource callback failed: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Azure datasource callback failed');
     return res.json();
   }
 
@@ -174,7 +175,7 @@ class AuthService {
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     });
-    if (!res.ok) throw new Error(`Token refresh failed: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Token refresh failed');
     return res.json();
   }
 
@@ -192,7 +193,7 @@ class AuthService {
 
   async getCurrentUser(): Promise<User> {
     const res = await fetch(API.AUTH.ME);
-    if (!res.ok) throw new Error(`Failed to get user: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get user');
     const user = await res.json();
     this.storeUser(user);
     return user;
@@ -235,13 +236,13 @@ class AuthService {
 
   async getM365AdminConsentUrl(): Promise<MicrosoftAuthUrlResponse> {
     const res = await fetch(API.AUTH.DATASOURCE_URL);
-    if (!res.ok) throw new Error(`Failed to get M365 admin consent URL: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get M365 admin consent URL');
     return res.json();
   }
 
   async getAzureAdminConsentUrl(): Promise<MicrosoftAuthUrlResponse> {
     const res = await fetch(API.AUTH.AZURE_DATASOURCE_URL);
-    if (!res.ok) throw new Error(`Failed to get Azure admin consent URL: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get Azure admin consent URL');
     return res.json();
   }
 
@@ -277,21 +278,21 @@ class AuthService {
 
   async getM365AdminConsentStatus(): Promise<AdminConsentStatus | null> {
     const res = await fetch(API.ADMIN_CONSENT.M365_STATUS);
-    if (!res.ok) throw new Error(`Failed to get M365 admin consent status: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get M365 admin consent status');
     const data = await res.json();
     return this.normalizeAdminConsentStatus(data);
   }
 
   async getAzureAdminConsentStatus(): Promise<AdminConsentStatus | null> {
     const res = await fetch(API.ADMIN_CONSENT.AZURE_STATUS);
-    if (!res.ok) throw new Error(`Failed to get Azure admin consent status: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get Azure admin consent status');
     const data = await res.json();
     return this.normalizeAdminConsentStatus(data);
   }
 
   async getPowerBIReadiness(tenantId: string): Promise<PowerBIReadiness> {
     const res = await fetch(API.ADMIN_CONSENT.POWER_BI_READINESS(tenantId));
-    if (!res.ok) throw new Error(`Failed to get Power BI readiness: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to get Power BI readiness');
     return res.json();
   }
 }

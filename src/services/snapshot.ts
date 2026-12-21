@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import type { SnapshotMetadata, Attendee, Recurrence, GraphRecord, ResourceData, Subsite, TableRow } from './snapshotTypes';
 /**
  * Snapshot Service - List and browse backup snapshots
@@ -308,7 +309,7 @@ export const SnapshotService = {
   async getStorageSummary(resourceId: string): Promise<StorageSummary> {
     const url = API.SNAPSHOTS.STORAGE_SUMMARY(resourceId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch storage summary');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch storage summary');
     return res.json();
   },
 
@@ -322,14 +323,14 @@ export const SnapshotService = {
     const res = await fetch(`${url}?page=${page}&size=${size}${suffix}`, {
       headers: getAuthHeaders(),
     });
-    if (!res.ok) throw new Error('Failed to fetch snapshots');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshots');
     return res.json();
   },
 
   async getChatGroups(snapshotId: string): Promise<Array<{ chatId: string; displayName: string; count: number; lastMessageAt: string | null }>> {
     const url = API.SNAPSHOTS.CHAT_GROUPS(snapshotId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch chat groups');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch chat groups');
     return res.json();
   },
 
@@ -340,7 +341,7 @@ export const SnapshotService = {
   async listContactFolders(snapshotId: string): Promise<string[]> {
     const url = API.SNAPSHOTS.CONTACT_FOLDERS(snapshotId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch contact folders');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch contact folders');
     const data = await res.json();
     return Array.isArray(data?.folders) ? data.folders : [];
   },
@@ -362,14 +363,14 @@ export const SnapshotService = {
   }>> {
     const url = API.SNAPSHOTS.ITEM_ATTACHMENTS(snapshotId, itemId);
     const res = await fetch(url, { headers: getAuthHeaders(), signal });
-    if (!res.ok) throw new Error(`Failed to fetch attachments: ${res.statusText}`);
+    if (!res.ok) throw await apiError(res, 'Failed to fetch attachments');
     return res.json();
   },
 
   async listPointItems(snapshotId: string, page: number, size: number, signal?: AbortSignal): Promise<SnapshotItemListResponse> {
     const url = `${API.SNAPSHOTS.DETAIL(snapshotId)}/items?page=${page}&size=${size}`;
     const res = await fetch(url, { headers: getAuthHeaders(), signal });
-    if (!res.ok) throw new Error('Could not load snapshot items');
+    if (!res.ok) throw await apiError(res, 'Could not load snapshot items');
     return res.json();
   },
 
@@ -384,7 +385,7 @@ export const SnapshotService = {
     if (opts.folder !== undefined) url += `&folder=${encodeURIComponent(opts.folder)}${opts.recursive ? '&recursive=true' : ''}`;
     if (opts.itemType) url += `&item_type=${encodeURIComponent(opts.itemType)}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch snapshot files');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshot files');
     const data = await res.json();
     if (data.content) {
       data.content = data.content.map((item: SnapshotItemDetail) => ({
@@ -407,7 +408,7 @@ export const SnapshotService = {
   async getOneDriveIdsByPrefix(snapshotId: string, folderPrefix: string): Promise<string[]> {
     const url = `${API.SNAPSHOTS.ONEDRIVE(snapshotId)}/ids?folder_prefix=${encodeURIComponent(folderPrefix)}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch folder file ids');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch folder file ids');
     const data = await res.json();
     return Array.isArray(data.ids) ? data.ids : [];
   },
@@ -418,21 +419,21 @@ export const SnapshotService = {
   async listSharePointSubsites(resourceId: string): Promise<{ resourceId: string; subsites: Subsite[]; count: number }> {
     const url = `${API.RESOURCES.LIST}/${resourceId}/subsites`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch subsites');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch subsites');
     return res.json();
   },
 
   async getContentSnapshots(resourceId: string): Promise<ContentSnapshotsResponse> {
     const url = API.SNAPSHOTS.CONTENT_SNAPSHOTS(resourceId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch content snapshots');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch content snapshots');
     return res.json();
   },
 
   async getSnapshotDetail(snapshotId: string): Promise<SnapshotItem> {
     const url = API.SNAPSHOTS.DETAIL(snapshotId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch snapshot detail');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshot detail');
     return res.json();
   },
 
@@ -507,7 +508,7 @@ export const SnapshotService = {
     // folder scopes to one archive folder (full nested path e.g. "Archive/2024").
     if (folder) url += `&folder=${encodeURIComponent(folder)}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch archive items');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch archive items');
     const data = await res.json();
     if (data.content) {
       data.content = data.content.map((item: SnapshotItemDetail) => ({
@@ -521,14 +522,14 @@ export const SnapshotService = {
   async getItemDetail(snapshotId: string, itemId: string): Promise<SnapshotItemDetail> {
     const url = API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch snapshot item detail');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshot item detail');
     return res.json();
   },
 
   async getItemContent(snapshotId: string, itemId: string): Promise<{ source: string; content: GraphRecord }> {
     const url = `${API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId)}/content`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch item content');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch item content');
     return res.json();
   },
 
@@ -548,7 +549,7 @@ export const SnapshotService = {
     const res = await fetch(`${API.RECOVERY.RESOURCES_WITH_BACKUPS}?${params}`, {
       headers: getAuthHeaders(),
     });
-    if (!res.ok) throw new Error('Failed to fetch resources with backups');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch resources with backups');
     return res.json();
   },
 
@@ -568,7 +569,7 @@ export const SnapshotService = {
     if (opts.val !== undefined) params.set('search_val', opts.val);
     const url = `${API.SNAPSHOTS.AZURE_DB_TABLE(snapshotId)}?${params}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to load table rows');
+    if (!res.ok) throw await apiError(res, 'Failed to load table rows');
     return res.json();
   },
 
@@ -582,7 +583,7 @@ export const SnapshotService = {
       const res = await fetch(`${API.SNAPSHOTS.CHAT_GROUPS(snapshotId)}?page=${page}&size=${size}`, {
         headers: getAuthHeaders(),
       });
-      if (!res.ok) throw new Error('Failed to fetch conversations');
+      if (!res.ok) throw await apiError(res, 'Failed to fetch conversations');
       const data = await res.json();
       const groups = Array.isArray(data) ? data.slice((page - 1) * size, page * size) : data.content;
       return {
@@ -596,7 +597,7 @@ export const SnapshotService = {
     let url = `${API.SNAPSHOTS.FOLDERS}?snapshot_id=${snapshotId}&page=${page}&size=${size}`;
     if (itemType) url += `&item_type=${itemType}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch folders');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch folders');
     const data = await res.json();
     // Tolerate servers still returning a plain array (older snapshot-service builds).
     if (Array.isArray(data)) {
@@ -614,7 +615,7 @@ export const SnapshotService = {
   ): Promise<{ content: SnapshotFolder[]; total: number; page: number; size: number; hasMore: boolean }> {
     const url = `${API.SNAPSHOTS.FOLDERS}?snapshot_id=${archiveSnapshotId}&item_type=ARCHIVE_ITEM&category=${encodeURIComponent(category)}&size=500`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch archive folders');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch archive folders');
     const data = await res.json();
     if (Array.isArray(data)) return { content: data, total: data.length, page: 1, size: data.length, hasMore: false };
     return data;
@@ -626,7 +627,7 @@ export const SnapshotService = {
   async listCalendarEvents(snapshotId: string, page = 1, size = 500, signal?: AbortSignal): Promise<CalendarEventListResponse> {
     const url = `${API.SNAPSHOTS.CALENDAR(snapshotId)}?page=${page}&size=${size}`;
     const res = await fetch(url, { headers: getAuthHeaders(), signal });
-    if (!res.ok) throw new Error('Failed to fetch calendar events');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch calendar events');
     return res.json();
   },
 
@@ -840,7 +841,7 @@ export const SnapshotService = {
     if (queryStr) url += queryStr;
 
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to search snapshot items');
+    if (!res.ok) throw await apiError(res, 'Failed to search snapshot items');
     return res.json();
   },
 };

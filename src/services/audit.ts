@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 export interface AuditItem {
@@ -121,7 +122,7 @@ export async function getAudits(params?: AuditListParams, signal?: AbortSignal):
   if (queryString) url += `?${queryString}`;
 
   const res = await fetch(url, signal ? { signal } : undefined);
-  if (!res.ok) throw new Error(`Failed to fetch audits: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch audits');
   const data = await res.json();
 
   return {
@@ -135,7 +136,7 @@ export async function getAudits(params?: AuditListParams, signal?: AbortSignal):
 
 export async function getAuditDetails(id: string): Promise<AuditDetailsResponse> {
   const res = await fetch(API.AUDIT.DETAILS(id));
-  if (!res.ok) throw new Error(`Failed to fetch audit details: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch audit details');
   const event = await res.json();
   return mapAuditEvent(event);
 }
@@ -157,7 +158,7 @@ export async function getRiskSignals(params?: RiskSignalParams, signal?: AbortSi
   if (queryString) url += `?${queryString}`;
 
   const res = await fetch(url, signal ? { signal } : undefined);
-  if (!res.ok) throw new Error(`Failed to fetch risk signals: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch risk signals');
   const data = await res.json();
 
   return {
@@ -189,7 +190,7 @@ export async function downloadAuditCSV(params?: AuditListParams): Promise<Blob> 
   if (queryString) url += `?${queryString}`;
 
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to download audits: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to download audits');
   return res.blob();
 }
 

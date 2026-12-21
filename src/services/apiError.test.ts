@@ -76,3 +76,22 @@ describe('apiError', () => {
     expect(err.message).toBe('Failed to bulk assign policy: 422 Unprocessable Entity');
   });
 });
+
+it('keeps status and retry metadata without rendering server exceptions or markup', async () => {
+  const response = Response.json({ detail: 'traceback: private' }, {
+    status: 503, headers: { 'Retry-After': '30' },
+  });
+  expect(await apiError(response, 'Could not refresh')).toMatchObject({
+    name: 'ApiError', status: 503, retryAfter: '30', message: 'Could not refresh: 503',
+  });
+  expect((await apiError(Response.json({ detail: '<html>proxy</html>' }, { status: 400 }),
+    'Bad request')).message).toBe('Bad request: 400');
+});
+
+it('bounds validation messages and never copies rejected inputs', async () => {
+  const detail = Array.from({ length: 100 }, (_, i) => ({
+    loc: ['body', 'itemIds', i], msg: 'Invalid selection', input: 'private',
+  }));
+  const error = await apiError(Response.json({ detail }, { status: 422 }), 'Restore failed');
+  expect(error.message).toBe(Array(5).fill('itemIds: Invalid selection').join('; '));
+});

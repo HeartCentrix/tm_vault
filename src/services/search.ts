@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 /**
  * Search Service - Full-text search across backup snapshot items
  */
@@ -79,13 +80,13 @@ export const SearchService = {
     if (options?.size) params.append('size', String(options.size));
 
     const res = await fetch(`${API.SEARCH.SEARCH}?${params.toString()}`);
-    if (!res.ok) throw new Error('Failed to perform search');
+    if (!res.ok) throw await apiError(res, 'Failed to perform search');
     return res.json();
   },
 
   async getSuggestions(query: string, limit = 10): Promise<SearchSuggestionsResponse> {
     const res = await fetch(`${API.SEARCH.SUGGESTIONS}?q=${encodeURIComponent(query)}&limit=${limit}`);
-    if (!res.ok) throw new Error('Failed to fetch suggestions');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch suggestions');
     return res.json();
   },
 
@@ -95,7 +96,7 @@ export const SearchService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(snapshotIds || null),
     });
-    if (!res.ok) throw new Error('Failed to reindex');
+    if (!res.ok) throw await apiError(res, 'Failed to reindex');
     return res.json();
   },
 };

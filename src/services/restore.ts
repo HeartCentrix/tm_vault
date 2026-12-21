@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 /**
  * Restore Service - Trigger and manage restore operations
  */
@@ -95,7 +96,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger restore');
     return res.json();
   },
 
@@ -105,7 +106,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger mailbox restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger mailbox restore');
     return res.json();
   },
 
@@ -115,7 +116,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger OneDrive restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger OneDrive restore');
     return res.json();
   },
 
@@ -125,7 +126,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger SharePoint restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger SharePoint restore');
     return res.json();
   },
 
@@ -135,19 +136,19 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger Entra restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger Entra restore');
     return res.json();
   },
 
   async getRestoreStatus(jobId: string): Promise<RestoreJobStatus> {
     const res = await fetch(API.RESTORE.STATUS(jobId));
-    if (!res.ok) throw new Error('Failed to fetch restore status');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch restore status');
     return res.json();
   },
 
   async getRestoreHistory(page = 1, size = 20): Promise<RestoreJobHistory> {
     const res = await fetch(`${API.RESTORE.HISTORY}?page=${page}&size=${size}`);
-    if (!res.ok) throw new Error('Failed to fetch restore history');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch restore history');
     return res.json();
   },
 

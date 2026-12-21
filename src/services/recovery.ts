@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import type { GraphRecord, SnapshotMetadata, GraphAttachment, Mention, Attendee, Recurrence } from './snapshotTypes';
 /**
  * Recovery Service - Browse and recover items from backups
@@ -133,7 +134,7 @@ export const RecoveryService = {
     if (searchQuery) url += `&query=${encodeURIComponent(searchQuery)}`;
 
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch items');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch items');
     return res.json();
   },
 
@@ -143,7 +144,7 @@ export const RecoveryService = {
   async getItemDetail(snapshotId: string, itemId: string): Promise<RecoveryItem> {
     const url = API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch item detail');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch item detail');
     return res.json();
   },
 
@@ -157,7 +158,7 @@ export const RecoveryService = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger recovery');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger recovery');
     return res.json();
   },
 
@@ -171,7 +172,7 @@ export const RecoveryService = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger export');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger export');
     return res.json();
   },
 
@@ -218,7 +219,7 @@ export const RecoveryService = {
     if (contentType) url += `&contentType=${contentType}`;
 
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to search');
+    if (!res.ok) throw await apiError(res, 'Failed to search');
     return res.json();
   },
 

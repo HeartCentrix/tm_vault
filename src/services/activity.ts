@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { exportJobs } from './exportJobs';
 import { API } from '../config/api';
 import { collectIncompleteResourceIds, RETRY_DISPATCH_LIMIT } from '../utils/retryEligibility';
@@ -170,7 +171,7 @@ export async function getActivities(
   // queueing another on top of it — five stacked date-filter fetches is
   // what turned an 8s load into a >60s frozen tab (BUG-005).
   const res = await fetch(url, signal ? { signal } : undefined);
-  if (!res.ok) throw new Error(`Failed to fetch activities: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch activities');
   const data = await res.json();
 
   return {
@@ -199,7 +200,7 @@ export async function cancelJob(jobId: string): Promise<'pending' | 'cancelled'>
   }
   const res = await fetch(API.JOBS.CANCEL(jobId), { method: 'POST' });
   if (!res.ok && res.status !== 204) {
-    throw new Error(`Failed to cancel job: ${res.statusText}`);
+    throw await apiError(res, 'Failed to cancel job');
   }
   return res.status === 202 ? 'pending' : 'cancelled';
 }
@@ -261,7 +262,7 @@ export async function fetchBatchChildren(batchId: string): Promise<BatchChildren
   const url = `${API.ACTIVITY.LIST}/batches/${encodeURIComponent(batchId)}/children`;
   const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`Failed to fetch batch children: ${res.status} ${res.statusText}`);
+    throw await apiError(res, 'Failed to fetch batch children');
   }
   const data = await res.json();
   return {
@@ -287,6 +288,6 @@ export async function downloadActivityCSV(params?: ActivityListParams): Promise<
   const res = await fetch(url);
   if (res.status === 422) throw new Error('Activity CSV exceeds the scan limit. Narrow the date range and retry.');
   if (res.status === 503) throw new Error('Activity CSV is temporarily unavailable. Please retry.');
-  if (!res.ok) throw new Error(`Failed to download activities: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to download activities');
   return res.blob();
 }

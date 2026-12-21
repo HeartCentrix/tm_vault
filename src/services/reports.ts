@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 export interface WebhookConfig {
@@ -68,7 +69,7 @@ class ReportService {
   async getConfig(): Promise<ReportConfig> {
     const response = await fetch(API.REPORTS.CONFIG);
     if (!response.ok) {
-      throw new Error(`Failed to fetch report config: ${response.statusText}`);
+      throw await apiError(response, 'Failed to fetch report config');
     }
     return response.json();
   }
@@ -80,7 +81,7 @@ class ReportService {
       body: JSON.stringify(config),
     });
     if (!response.ok) {
-      throw new Error(`Failed to create report config: ${response.statusText}`);
+      throw await apiError(response, 'Failed to create report config');
     }
     return response.json();
   }
@@ -92,7 +93,7 @@ class ReportService {
       body: JSON.stringify(config),
     });
     if (!response.ok) {
-      throw new Error(`Failed to update report config: ${response.statusText}`);
+      throw await apiError(response, 'Failed to update report config');
     }
     return response.json();
   }
@@ -105,7 +106,7 @@ class ReportService {
     });
     const response = await fetch(`${API.REPORTS.HISTORY}?${params}`);
     if (!response.ok) {
-      throw new Error(`Failed to fetch report history: ${response.statusText}`);
+      throw await apiError(response, 'Failed to fetch report history');
     }
     return response.json();
   }
@@ -117,7 +118,7 @@ class ReportService {
       body: JSON.stringify({ report_type: reportType }),
     });
     if (!response.ok) {
-      throw new Error(`Failed to send report: ${response.statusText}`);
+      throw await apiError(response, 'Failed to send report');
     }
     return response.json();
   }
@@ -125,7 +126,7 @@ class ReportService {
   async getHistoryDetail(reportId: string): Promise<ReportHistory> {
     const response = await fetch(API.REPORTS.HISTORY_DETAIL(reportId));
     if (!response.ok) {
-      throw new Error(`Failed to fetch report history detail: ${response.statusText}`);
+      throw await apiError(response, 'Failed to fetch report history detail');
     }
     return response.json();
   }
