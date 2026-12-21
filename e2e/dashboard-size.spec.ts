@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-test.use({ channel: 'chrome', baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189' });
+test.use({ baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189' });
 const tenant = '10000000-0000-0000-0000-000000000001';
 const overview = `/tenants/${tenant}/m365/overview`;
 const fresh = { total: '2.40 GB', totalBytes: 2400, eligibleCount: 2, freshCount: 2,

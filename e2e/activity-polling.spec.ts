@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 
-test.use({ channel: 'chrome', baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189' });
+test.use({ baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189' });
 const tenant = '10000000-0000-0000-0000-000000000001';
 const activity = (name = 'Mailbox') => ({ items: [{ id: 'job-live', operation: 'BACKUP',
   object: name, status: 'In Progress', start_time: new Date().toISOString(), progressPct: 10 }],
