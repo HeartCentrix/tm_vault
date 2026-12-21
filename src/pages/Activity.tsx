@@ -2,6 +2,7 @@ import { exportActions, recoveryActions } from '../services/recoveryActions';
 import { downloadActions } from '../services/downloadActions';
 import { DownloadAudit } from '../components/DownloadAudit';
 import { RecoveryAudit } from '../components/RecoveryAudit';
+import { AdminAudit } from '../components/AdminAudit';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { activityNotice, getActivities, downloadActivityCSV, cancelJob, retryIncompleteResources, type ActivityItem as ActivityItemType, type ActivityListParams } from '../services/activity';
@@ -680,7 +681,7 @@ export default function Activity() {
           <span className="actor-type">{audit.actor}</span>
           {audit.actor_email && <span className="actor-email">{audit.actor_email}</span>}
         </td>
-        <td><span className="operation-badge">{audit.operation}</span></td>
+        <td><span className="operation-badge">{audit.adminOperation ?? audit.operation}</span>{audit.adminOperation && <div>{audit.outcome}</div>}</td>
         <td className="object-cell">{audit.object}</td>
         <td className="risk-cell">
           {audit.risk_signals ? (
@@ -831,6 +832,7 @@ export default function Activity() {
             </select>
             <select value={auditAction} onChange={(e) => { setAuditAction(e.target.value); setAuditPage(1); }}>
               <option value="">All Actions</option>
+              <option value="ADMIN_CHANGES">Admin changes</option>
               <option value="BACKUP_COMPLETED">Backup Completed</option>
               <option value="BACKUP_FAILED">Backup Failed</option>
               {Object.entries({ ...recoveryActions, ...exportActions }).map(([action, label]) => (
@@ -1049,6 +1051,7 @@ export default function Activity() {
                   {selectedAudit.actor_email && ` ${selectedAudit.actor_email}`}
                 </span>
               </div>
+              <AdminAudit event={selectedAudit} />
               <RecoveryAudit event={selectedAudit} />
               <DownloadAudit event={selectedAudit} />
               {selectedAudit.details && (() => {

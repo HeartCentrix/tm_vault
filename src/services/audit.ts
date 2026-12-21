@@ -6,6 +6,8 @@ export interface AuditItem {
   actor: string;
   actor_email?: string;
   operation: string;
+  adminOperation?: string;
+  tenantId?: string;
   outcome?: string;
   jobId?: string;
   snapshotId?: string;
@@ -82,6 +84,8 @@ function mapAuditEvent(event: any): AuditItem {
     actor: event.actor_type,
     actor_email: event.actor_email,
     operation: event.action,
+    adminOperation: typeof details.admin_change?.operation === 'string' ? details.admin_change.operation : undefined,
+    tenantId: event.tenant_id,
     outcome: event.outcome,
     jobId: event.job_id,
     snapshotId: event.snapshot_id,
