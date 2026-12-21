@@ -1,3 +1,5 @@
+import { downloadActions } from '../services/downloadActions';
+import { DownloadAudit } from '../components/DownloadAudit';
 import { RecoveryAudit, recoveryActions } from '../components/RecoveryAudit';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
@@ -826,8 +828,9 @@ export default function Activity() {
               {Object.entries(recoveryActions).map(([action, label]) => (
                 <option key={action} value={action}>{label}</option>
               ))}
-              <option value="AZURE_DB_DOWNLOAD">Azure database download</option>
-              <option value="AZURE_VM_DOWNLOAD">Azure VM download</option>
+              {Object.entries(downloadActions).map(([action, label]) => (
+                <option key={action} value={action}>{label}</option>
+              ))}
               <option value="SLA_UPDATED">SLA Updated</option>
               <option value="LOGIN_SUCCESS">Login Success</option>
               <option value="LOGIN_FAILED">Login Failed</option>
@@ -1037,6 +1040,7 @@ export default function Activity() {
                 </span>
               </div>
               <RecoveryAudit event={selectedAudit} />
+              <DownloadAudit event={selectedAudit} />
               {selectedAudit.details && (() => {
                 try {
                   const parsed = typeof selectedAudit.details === 'string' ? JSON.parse(selectedAudit.details) : selectedAudit.details;
