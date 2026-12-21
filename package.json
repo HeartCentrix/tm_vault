@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "e2e": "playwright test",
     "test": "vitest run",
-    "test:browser": "playwright test --config playwright.synthetic.config.ts",
+    "test:browser": "playwright test",
     "test:hooks": "node scripts/test-hook-order.mjs && playwright test e2e/recovery-row.spec.ts",
     "test:auth": "node scripts/test-oauth-callback.mjs"
   },

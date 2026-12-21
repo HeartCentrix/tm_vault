@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test.use({ baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189', actionTimeout: 5000 });
+test.use({ actionTimeout: 5000 });
 
 test('callback errors survive URL cleanup without submitting a code', async ({ page }) => {
   const posts: string[] = [];

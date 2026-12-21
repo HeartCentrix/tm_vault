@@ -1,10 +1,8 @@
 import { defineConfig } from '@playwright/test';
+import { baseURL } from './e2e/origin';
 
 // Only run suites backed by simulated API responses. Keep real tenant tests
 // out of automatic discovery, even when a developer has login variables set.
-const baseURL = 'http://127.0.0.1:5189';
-process.env.E2E_URL = baseURL;
-
 export default defineConfig({
   testDir: './e2e',
   testMatch: [
@@ -15,8 +13,8 @@ export default defineConfig({
   workers: 2,
   forbidOnly: true,
   use: { baseURL },
-  webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 5189 --strictPort',
+  webServer: process.env.E2E_URL ? undefined : {
+    command: `npm run dev -- --host 127.0.0.1 --port ${new URL(baseURL).port} --strictPort`,
     url: baseURL,
     env: { VITE_API_URL: '/api/v1' },
     reuseExistingServer: false,

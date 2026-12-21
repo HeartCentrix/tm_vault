@@ -1,6 +1,6 @@
+import { baseURL } from './origin';
 import { test, expect, type Page, type Route } from '@playwright/test';
 
-test.use({ baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189' });
 const tenant = '10000000-0000-0000-0000-000000000001';
 const activity = (name = 'Mailbox') => ({ items: [{ id: 'job-live', operation: 'BACKUP',
   object: name, status: 'In Progress', start_time: new Date().toISOString(), progressPct: 10 }],
@@ -24,7 +24,7 @@ async function fixture(page: Page) {
   const state = { calls: 0, hold: false, held: [] as Route[], payload: undefined as unknown };
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    const headers = { 'Access-Control-Allow-Origin': new URL(process.env.E2E_URL || 'http://127.0.0.1:5189').origin,
+    const headers = { 'Access-Control-Allow-Origin': baseURL,
       'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'content-type' };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     let data: unknown = {};

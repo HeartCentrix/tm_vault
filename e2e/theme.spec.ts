@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test.use({ baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189', actionTimeout: 5000 });
+test.use({ actionTimeout: 5000 });
 
 test('system changes, explicit overrides and reset stay in sync across tabs', async ({ page, context }) => {
   await context.addInitScript(() => localStorage.setItem('user', JSON.stringify({ id: 'qa' })));

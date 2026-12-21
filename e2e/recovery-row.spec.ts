@@ -1,5 +1,5 @@
+import { baseURL } from './origin';
 import { test, expect, type Page } from '@playwright/test'
-import { createServer, type ViteDevServer } from 'vite'
 
 declare global {
   interface Window {
@@ -9,18 +9,6 @@ declare global {
     renderSummary(resourceId: string): void
   }
 }
-
-let server: ViteDevServer
-test.beforeAll(async () => {
-  server = await createServer({
-    configFile: false, envFile: false,
-    server: { host: '127.0.0.1', port: 0, hmr: false },
-    optimizeDeps: { entries: ['e2e/recovery-row.html'] },
-    define: { 'import.meta.env.VITE_API_URL': JSON.stringify('/api/v1') },
-  })
-  await server.listen()
-})
-test.afterAll(async () => { await server?.close() })
 
 const file = { attachments: [{ contentType: 'application/pdf' }] }
 async function render(page: Page, snapshot: string, raw: object, email = false) {
@@ -35,20 +23,19 @@ test('reusing a message row isolates downloads across snapshots and system event
   page.on('console', msg => {
     if (/order of hooks|more hooks|fewer hooks/i.test(msg.text())) errors.push(msg.text())
   })
-  const base = server.resolvedUrls!.local[0]
   const requests: string[] = []
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
     const match = url.pathname.match(/snapshots\/(.*?)\/items\/same-message\/attachments$/)
-    if (!match) return url.origin === new URL(base).origin ? route.continue() : route.abort()
+    if (!match) return url.origin === baseURL ? route.continue() : route.abort()
     const id = match[1]
     requests.push(id)
     if (id === 'second') await pending
     await route.fulfill({ json: [{ id, name: id + '.pdf', size: 20, resolved: true }] })
   })
-  await page.goto(base + 'e2e/recovery-row.html')
+  await page.goto('/e2e/recovery-row.html')
   await render(page, 'first', file)
   await expect(page.getByTitle('Download first.pdf')).toBeVisible()
   await render(page, 'second', file)
@@ -76,18 +63,17 @@ test('reusing a message row isolates downloads across snapshots and system event
 
 for (const kind of ['email', 'chat']) {
   test(kind + ' distinguishes failed, retried and empty attachment lists', async ({ page }) => {
-    const base = server.resolvedUrls!.local[0]
     let attempts = 0
     await page.route('**/*', route => {
       const url = new URL(route.request().url())
       if (!url.pathname.endsWith('/attachments')) {
-        return url.origin === new URL(base).origin ? route.continue() : route.abort()
+        return url.origin === baseURL ? route.continue() : route.abort()
       }
       attempts++
       if (attempts === 1) return route.fulfill({ status: 503 })
       return route.fulfill({ json: attempts === 2 ? [{ id: 'a', name: 'found.pdf', resolved: true }] : [] })
     })
-    await page.goto(base + 'e2e/recovery-row.html')
+    await page.goto('/e2e/recovery-row.html')
     const raw = { ...file, hasAttachments: true, body: { content: 'readable' } }
     await render(page, 'first', raw, kind === 'email')
     await expect(page.getByRole('alert')).toContainText('Could not load attachments')
@@ -103,7 +89,6 @@ for (const kind of ['email', 'chat']) {
 }
 
 test('inline image failure retries the content without refetching the list', async ({ page }) => {
-  const base = server.resolvedUrls!.local[0]
   let lists = 0
   let images = 0
   await page.route('**/*', route => {
@@ -117,9 +102,9 @@ test('inline image failure retries the content without refetching the list', asy
       if (images === 1) return route.fulfill({ status: 503 })
       return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>' })
     }
-    return url.origin === new URL(base).origin ? route.continue() : route.abort()
+    return url.origin === baseURL ? route.continue() : route.abort()
   })
-  await page.goto(base + 'e2e/recovery-row.html')
+  await page.goto('/e2e/recovery-row.html')
   await render(page, 'first', { body: { contentType: 'html', content: '<img src="cid:logo">' } }, true)
   await page.getByRole('button', { name: 'Retry inline images' }).click({ timeout: 5000 })
   await expect(page.frameLocator('iframe').locator('img')).toHaveAttribute('src', /^blob:/)
@@ -128,7 +113,6 @@ test('inline image failure retries the content without refetching the list', asy
 })
 
 test('a long thread only requests attachments for opened messages', async ({ page }) => {
-  const base = server.resolvedUrls!.local[0]
   await page.addInitScript(() => {
     const fetch = window.fetch.bind(window)
     window.fetch = (url, options) => {
@@ -148,9 +132,9 @@ test('a long thread only requests attachments for opened messages', async ({ pag
       return fetch(url, options)
     }
   })
-  await page.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
+  await page.route('**/*', route => new URL(route.request().url()).origin === baseURL
     ? route.continue() : route.abort())
-  await page.goto(base + 'e2e/recovery-row.html')
+  await page.goto('/e2e/recovery-row.html')
   const show = (count: number) => page.evaluate(n => {
     window.renderThread(n)
   }, count)
@@ -192,7 +176,7 @@ test('hook order survives closed, open and unsupported recovery branches in Stri
     calls.push(route.request().method())
     return route.abort()
   })
-  await page.goto(server.resolvedUrls!.local[0] + 'e2e/recovery-row.html')
+  await page.goto('/e2e/recovery-row.html')
   for (const mode of ['closed', 'download-file', 'download-mail', 'closed', 'restore-mail',
     'restore-chat', 'restore-mail', 'closed', 'download-file', 'closed']) {
     await page.evaluate(value => {
@@ -210,7 +194,6 @@ test('hook order survives closed, open and unsupported recovery branches in Stri
 })
 
 test('resource changes hide stale backup totals and ignore out-of-order results', async ({ page }) => {
-  const base = server.resolvedUrls!.local[0]
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
   await page.route('**/storage-summary', async route => {
@@ -220,7 +203,7 @@ test('resource changes hide stale backup totals and ignore out-of-order results'
     return route.fulfill({ json: { totalBytes: id === 'first' ? 1024 : id === 'slow' ? 2048 : 4096,
       dailySeries: [], deltas: { week: 0, month: 0, year: 0 } } })
   })
-  await page.goto(base + 'e2e/recovery-row.html')
+  await page.goto('/e2e/recovery-row.html')
   const show = (id: string) => page.evaluate(resource => window.renderSummary(resource), id)
   const total = page.locator('.bss-value')
   await show('first')

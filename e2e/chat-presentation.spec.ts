@@ -1,6 +1,6 @@
+import { baseURL } from './origin';
 import { test, expect, type Page } from '@playwright/test';
 
-test.use({ baseURL: process.env.E2E_URL || 'http://127.0.0.1:5178' });
 
 const tenant = '10000000-0000-0000-0000-000000000001';
 const resource = '20000000-0000-0000-0000-000000000001';
@@ -20,7 +20,7 @@ async function fixture(page: Page, { many = false, holdChatA, holdOlder }: { man
     const path = url.pathname;
     const body = request.postDataJSON();
     requests.push({ path, method: request.method(), body, query: url.searchParams });
-    const headers = { 'Access-Control-Allow-Origin': new URL(process.env.E2E_URL || 'http://127.0.0.1:5178').origin,
+    const headers = { 'Access-Control-Allow-Origin': baseURL,
       'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'content-type,idempotency-key' };
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     let data: unknown = {};

@@ -1,7 +1,8 @@
+import { baseURL } from './origin';
 import { test, expect } from '@playwright/test';
 
 test('single-thread chat export HTML', async ({ page }) => {
-  await page.goto(process.env.E2E_URL || 'http://localhost:5173');
+  await page.goto(baseURL);
   await page.fill('[name=email]', process.env.E2E_USER!);
   await page.fill('[name=password]', process.env.E2E_PASS!);
   await page.click('button[type=submit]');

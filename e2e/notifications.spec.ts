@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test.use({ baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189', actionTimeout: 5000 });
+test.use({ actionTimeout: 5000 });
 
 test('admins persist scoped settings, test delivery and remove a masked destination', async ({ page }) => {
   const user = { id: 'qa', roles: ['SUPER_ADMIN'] };
