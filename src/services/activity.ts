@@ -128,11 +128,20 @@ export interface ActivityListParams {
 }
 
 export interface ActivityListResponse {
+  total_capped?: boolean;
+  backup_rollup_timed_out?: boolean;
   items: ActivityItem[];
   total: number;
   page: number;
   size: number;
   has_more: boolean;
+}
+
+export function activityNotice(result: Pick<ActivityListResponse, 'total_capped' | 'backup_rollup_timed_out'>) {
+  return [
+    result.backup_rollup_timed_out && 'Backup rows timed out. Refresh to retry.',
+    result.total_capped && 'Activity reached its scan limit. Narrow the date range to see older records.',
+  ].filter(Boolean).join(' ');
 }
 
 export async function getActivities(
@@ -172,6 +181,8 @@ export async function getActivities(
     page: data.page || 1,
     size: data.size || 50,
     has_more: data.has_more || false,
+    total_capped: data.total_capped === true,
+    backup_rollup_timed_out: data.backup_rollup_timed_out === true,
   };
 }
 
@@ -271,6 +282,8 @@ export async function downloadActivityCSV(params?: ActivityListParams): Promise<
   if (queryString) url += `?${queryString}`;
 
   const res = await fetch(url);
+  if (res.status === 422) throw new Error('Activity CSV exceeds the scan limit. Narrow the date range and retry.');
+  if (res.status === 503) throw new Error('Activity CSV is temporarily unavailable. Please retry.');
   if (!res.ok) throw new Error(`Failed to download activities: ${res.statusText}`);
   return res.blob();
 }

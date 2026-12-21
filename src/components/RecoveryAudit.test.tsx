@@ -1,4 +1,4 @@
-import { recoveryActions } from '../services/recoveryActions';
+import { exportActions, recoveryActions } from '../services/recoveryActions';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { getAuditDetails, getAudits } from '../services/audit';
@@ -53,4 +53,19 @@ it.each(['RESTORE_COMPLETED', 'RESTORE_FAILED', 'RESTORE_CANCELLED'])('shows Mic
   if (action === 'RESTORE_CANCELLED') expect(html).toContain('Check Microsoft 365');
   if (action === 'RESTORE_FAILED') expect(html).toContain('could not queue');
   if (action === 'RESTORE_COMPLETED') expect(html).toMatch(/Restored.*>12<.*Failed.*>1</);
+});
+
+it.each(Object.keys(exportActions))('keeps preparation separate from download for %s', async action => {
+  const event = { id: 'e', action, job_id: 'j1', snapshot_id: 'point-1',
+    details: { restore_type: 'EXPORT_ZIP', exported_count: 17, failed_count: 0, stage: 'dispatch',
+      unavailable_attachment_count: 2, signed_url: 'private' } };
+  const request = vi.fn().mockResolvedValueOnce(Response.json({ items: [event] }));
+  vi.stubGlobal('fetch', request);
+  const { items } = await getAudits({ action });
+  expect(request.mock.calls[0][0]).toContain('action=' + action);
+  const html = renderToStaticMarkup(<RecoveryAudit event={items[0]} />);
+  for (const value of ['Export type', 'EXPORT ZIP', 'j1', 'point-1', '>17<', '>0<', '>2<'])
+    expect(html).toContain(value);
+  if (action.endsWith('_FAILED')) expect(html).toContain('could not queue this export');
+  expect(html).not.toMatch(/private|Recovery mode|download/i);
 });

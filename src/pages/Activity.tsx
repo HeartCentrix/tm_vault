@@ -1,10 +1,10 @@
-import { recoveryActions } from '../services/recoveryActions';
+import { exportActions, recoveryActions } from '../services/recoveryActions';
 import { downloadActions } from '../services/downloadActions';
 import { DownloadAudit } from '../components/DownloadAudit';
 import { RecoveryAudit } from '../components/RecoveryAudit';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { getActivities, downloadActivityCSV, cancelJob, retryIncompleteResources, type ActivityItem as ActivityItemType, type ActivityListParams } from '../services/activity';
+import { activityNotice, getActivities, downloadActivityCSV, cancelJob, retryIncompleteResources, type ActivityItem as ActivityItemType, type ActivityListParams } from '../services/activity';
 import { getAudits, getAuditDetails, getRiskSignals, downloadAuditCSV, type AuditItem as AuditItemType, type AuditListParams, type AuditDetailsResponse, type RiskSignalItem, type RiskSignalParams } from '../services/audit';
 import { usePersistentTab } from '../hooks/usePersistentTab';
 import { fmtLocal } from '../utils/datetime';
@@ -85,6 +85,8 @@ export default function Activity() {
   // Server-reported "another page exists". Authoritative for enabling Next:
   // a `total` we don't trust must never be able to hide history (BUG-001 —
   // the endpoint reported rows-fetched, so Next died at page 2 of ~6).
+  const [taskNotice, setTaskNotice] = useState('');
+  const [downloadError, setDownloadError] = useState('');
   const [taskHasMore, setTaskHasMore] = useState(false);
 
   // ── Request coordination (BUG-004 / BUG-005) ─────────────────────────
@@ -224,6 +226,7 @@ export default function Activity() {
         setActivities(data.items || []);
         if (typeof data.total === 'number') setTaskTotal(data.total);
         setTaskHasMore(Boolean(data.has_more));
+        setTaskNotice(activityNotice(data));
       } catch { /* ignore transient errors */ }
       finally {
         if (inFlightRef.current === ctl) inFlightRef.current = null;
@@ -252,6 +255,7 @@ export default function Activity() {
       setActivities([]); setAudits([]); setRiskSignals([]);
       setTaskTotal(0); setAuditTotal(0); setRiskTotal(0);
       setTaskHasMore(false);
+      setTaskNotice('');
       setLoading(false);
       return;
     }
@@ -261,6 +265,7 @@ export default function Activity() {
     inFlightRef.current = ctl;
     const gen = ++reqGenRef.current;
     setLoading(true);
+    setDownloadError('');
     try {
       if (viewType === 'tasks') {
         const params: ActivityListParams = {
@@ -278,6 +283,7 @@ export default function Activity() {
         setActivities(response.items);
         setTaskTotal(response.total);
         setTaskHasMore(response.has_more);
+        setTaskNotice(activityNotice(response));
       } else if (viewType === 'audit') {
         const params: AuditListParams = {
           startDate,
@@ -321,6 +327,7 @@ export default function Activity() {
   useEffect(() => () => { inFlightRef.current?.abort(); }, []);
 
   const handleDownload = async () => {
+    setDownloadError('');
     setDownloading(true);
     try {
       const params: Record<string, string> = {};
@@ -341,7 +348,7 @@ export default function Activity() {
         triggerDownload(blob, 'audit-log.csv');
       }
     } catch (error) {
-      console.error('Failed to download:', error);
+      setDownloadError(error instanceof Error ? error.message : 'CSV download failed. Please retry.');
     } finally {
       setDownloading(false);
     }
@@ -826,7 +833,7 @@ export default function Activity() {
               <option value="">All Actions</option>
               <option value="BACKUP_COMPLETED">Backup Completed</option>
               <option value="BACKUP_FAILED">Backup Failed</option>
-              {Object.entries(recoveryActions).map(([action, label]) => (
+              {Object.entries({ ...recoveryActions, ...exportActions }).map(([action, label]) => (
                 <option key={action} value={action}>{label}</option>
               ))}
               {Object.entries(downloadActions).map(([action, label]) => (
@@ -897,6 +904,8 @@ export default function Activity() {
         </div>
       </div>
 
+      {viewType === 'tasks' && taskNotice && <p role="status">{taskNotice}</p>}
+      {downloadError && <p role="alert">{downloadError}</p>}
       {/* Pagination controls */}
       {totalItems > 0 && renderPagination()}
     </div>);

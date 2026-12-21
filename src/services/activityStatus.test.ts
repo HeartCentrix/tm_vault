@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getActivities, type ActivityItem } from './activity';
+import { activityNotice, downloadActivityCSV, getActivities, type ActivityItem } from './activity';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ActivityRow } from '../components/ActivityRow';
@@ -111,4 +111,19 @@ describe('Activity cancellation', () => {
     expect(post).toHaveBeenCalledOnce();
     expect(exportJobs.canDownload('local')).toBe(false);
   });
+});
+
+it('reports incomplete Activity history even when the visible rows fit one page', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+    items: [], total: 0, has_more: false, total_capped: true, backup_rollup_timed_out: true,
+  })));
+  const notice = activityNotice(await getActivities());
+  expect(notice).toContain('Backup rows timed out');
+  expect(notice).toContain('Narrow the date range');
+  expect(activityNotice({})).toBe('');
+});
+
+it('explains how to retry an oversized Activity CSV', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 422 })));
+  await expect(downloadActivityCSV()).rejects.toThrow('Narrow the date range');
 });

@@ -1,12 +1,13 @@
 import type { AuditItem } from '../services/audit';
-import { recoveryActions } from '../services/recoveryActions';
+import { exportActions, recoveryActions } from '../services/recoveryActions';
 
 function count(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
 }
 
 export function RecoveryAudit({ event }: { event: AuditItem }) {
-  if (!Object.hasOwn(recoveryActions, event.operation)) return null;
+  const exporting = Object.hasOwn(exportActions, event.operation);
+  if (!exporting && !Object.hasOwn(recoveryActions, event.operation)) return null;
   let details: Record<string, unknown> = {};
   try {
     details = JSON.parse(event.details || '{}') ?? {};
@@ -17,7 +18,7 @@ export function RecoveryAudit({ event }: { event: AuditItem }) {
   const mode = typeof details.restore_type === 'string' ? details.restore_type.replaceAll('_', ' ') : undefined;
   const fields = [
     ['Outcome', event.outcome?.replaceAll('_', ' ')],
-    ['Recovery mode', event.recoveryMode ?? mode],
+    [exporting ? 'Export type' : 'Recovery mode', event.recoveryMode ?? mode],
     ['Job ID', event.jobId],
     ['Snapshot ID', event.snapshotId],
     ['Destination resource ID', typeof details.destination_resource_id === 'string' && details.destination_resource_id],
@@ -25,6 +26,8 @@ export function RecoveryAudit({ event }: { event: AuditItem }) {
     ['Selected folders', count(details.folder_count)],
     ['Explicitly selected items', count(details.item_count)],
     ['Restored', count(details.restored_count)],
+    ['Exported', count(details.exported_count)],
+    ['Unavailable attachments', count(details.unavailable_attachment_count)],
     ['Failed', count(details.failed_count)],
   ];
   return <>
@@ -38,8 +41,8 @@ export function RecoveryAudit({ event }: { event: AuditItem }) {
       <p>{azure ? 'TM Vault cancelled the job. The Azure operation may still be running.'
         : 'TM Vault cancelled the job. Check Microsoft 365 for changes already in progress.'}</p>
     )}
-    {event.operation === 'RESTORE_FAILED' && details.stage === 'dispatch' && (
-      <p>TM Vault could not queue this recovery.</p>
+    {event.operation.endsWith('_FAILED') && details.stage === 'dispatch' && (
+      <p>TM Vault could not queue this {exporting ? 'export' : 'recovery'}.</p>
     )}
     {event.operation === 'RESTORE_FAILED' && event.providerMayContinue && (
       <p>The worker was interrupted. Verify the {azure ? 'Azure' : 'Microsoft 365'} operation before retrying.</p>
