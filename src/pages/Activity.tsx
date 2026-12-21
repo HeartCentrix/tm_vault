@@ -99,7 +99,6 @@ export default function Activity() {
   const [refreshVersion, setRefreshVersion] = useState(0);
   const refresh = () => setRefreshVersion(version => version + 1);
   const [refreshError, setRefreshError] = useState<'load' | 'poll' | null>(null);
-  const reqGenRef = useRef(0);
   const inFlightRef = useRef<AbortController | null>(null);
 
   // Modal
@@ -191,7 +190,6 @@ export default function Activity() {
     if (dateRangeInvalid) {
       inFlightRef.current?.abort();
       inFlightRef.current = null;
-      reqGenRef.current++;
       setActivities([]); setAudits([]); setRiskSignals([]);
       setTaskTotal(0); setAuditTotal(0); setRiskTotal(0);
       setTaskHasMore(false);
@@ -204,7 +202,6 @@ export default function Activity() {
     inFlightRef.current?.abort();
     const ctl = new AbortController();
     inFlightRef.current = ctl;
-    const gen = ++reqGenRef.current;
     if (!silent) {
       setLoading(true);
       setDownloadError('');
@@ -224,7 +221,7 @@ export default function Activity() {
           size: pageSize,
         };
         const response = await getActivities(params, ctl.signal);
-        if (gen !== reqGenRef.current) return;
+        if (ctl.signal.aborted) return;
         setActivities(response.items);
         setTaskTotal(response.total);
         setTaskHasMore(response.has_more);
@@ -240,7 +237,7 @@ export default function Activity() {
           size: pageSize,
         };
         const response = await getAudits(params, ctl.signal);
-        if (gen !== reqGenRef.current) return;
+        if (ctl.signal.aborted) return;
         setAudits(response.items);
         setAuditTotal(response.total);
       } else {
@@ -255,17 +252,17 @@ export default function Activity() {
           order: riskOrder,
         };
         const response = await getRiskSignals(params, ctl.signal);
-        if (gen !== reqGenRef.current) return;
+        if (ctl.signal.aborted) return;
         setRiskSignals(response.items);
         setRiskTotal(response.total);
       }
       setRefreshError(null);
     } catch {
-      if (gen !== reqGenRef.current || ctl.signal.aborted) return;
+      if (ctl.signal.aborted) return;
       setRefreshError(silent ? 'poll' : 'load');
     } finally {
       if (inFlightRef.current === ctl) inFlightRef.current = null;
-      if (gen === reqGenRef.current) setLoading(false);
+      if (!ctl.signal.aborted) setLoading(false);
     }
   }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, retentionRunId, riskLevel, taskPage, auditPage, riskPage, minRiskScore, effectiveTenantId, effectiveServiceType, dateRangeInvalid, riskSort, riskOrder]);
 
@@ -274,7 +271,6 @@ export default function Activity() {
   useEffect(() => {
     void fetchData();
     return () => {
-      reqGenRef.current++;
       inFlightRef.current?.abort();
       inFlightRef.current = null;
     };

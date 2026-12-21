@@ -1,13 +1,13 @@
 import { useRequest } from '../hooks/useRequest';
 import { toggleSelection } from '../utils/toggleSelection';
 import { graphDueDate, tableValue } from '../services/snapshotValues';
-import type { GraphAttachment, MessageReference, GraphRecord, Recipient, Mention, Attendee, SystemEvent, Subsite, DatabaseConfig, TableRow, SnapshotMetadata } from '../services/snapshotTypes';
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import type { GraphAttachment, MessageReference, GraphRecord, Recipient, Mention, Attendee, SystemEvent, DatabaseConfig, TableRow, SnapshotMetadata } from '../services/snapshotTypes';
+import React, { useState, useEffect, useEffectEvent, useRef, useCallback, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   SnapshotService, CONTENT_TABS, CONTENT_TAB_LABELS, calendarSelectionScope,
   type SnapshotItem, type SnapshotFolder, type ResourceWithBackups, type CalendarEvent, type ContentTab,
-  type ContentSnapshotsResponse, type CalendarSelectionScope, type SnapshotItemDetail,
+  type CalendarSelectionScope, type SnapshotItemDetail,
 } from '../services/snapshot';
 import { type RecoveryItem } from '../services/recovery';
 import { RecoverySearch, useRecoverySearch } from '../hooks/useRecoverySearch';
@@ -53,7 +53,6 @@ async function listAllSnapshotFiles(snapshotId: string) {
   return { content };
 }
 import { folderLabel } from '../utils/display';
-import { folderTicks } from '../utils/folderTicks';
 import { selectionLabel, type PendingFolder } from '../utils/selectionLabel';
 import { getResourcesByType } from '../services/resource';
 import { RestoreModal } from '../components/RestoreModal';
@@ -3489,57 +3488,37 @@ function SharePointView({
 
   // The site's libraries / lists (SHAREPOINT_LIST rows — a handful) and every folder with its item
   // count. Files are never loaded wholesale: `rows` is the open folder, one page at a time.
-  const [lists, setLists] = useState<SnapshotItemDetail[]>([]);
-  const [spFolders, setSpFolders] = useState<SnapshotFolder[]>([]);
-  const [items, setRows] = useState<SnapshotItemDetail[]>([]);
-  const [rowsTotal, setRowsTotal] = useState(0);
-  const [rowsPage, setRowsPage] = useState(1);
-  const [itemsLoading, setItemsLoading] = useState(false);
-  const [moreLoading, setMoreLoading] = useState(false);
-  const [itemsError, setItemsError] = useState<string | null>(null);
-  // Path inside "{site_label}/lists/" — e.g. ["Site Pages"] or ["Site Pages","Templates"].
-  // Empty array shows the lists themselves as folders.
-  const [spPath, setSpPath] = useState<string[]>([]);
   const onFolders = siteSelection?.onFolders;
   const onRows = siteSelection?.onRows;
   const latestId = latestSnapshot?.id;
-
-  useEffect(() => {
-    if (view !== 'content' || !latestId) return;
-    let cancelled = false;
-    setItemsLoading(true); setItemsError(null);
-    Promise.all([
-      walkAllPages((page, size) => SnapshotService.listSnapshotFiles(latestId, page, size, undefined,
-        { itemType: 'SHAREPOINT_LIST' }), SP_PAGE),
-      walkAllPages(async (page, size) => {
-        const r = await SnapshotService.getFolders(latestId, undefined, page, size);
-        return { content: r.content, totalPages: r.hasMore ? page + 1 : page };
-      }, 500),
-    ])
-      .then(([listRows, folderRows]) => {
-        if (cancelled) return;
-        setLists(listRows);
-        setSpFolders(folderRows);
-        onFolders?.(folderRows);
-      })
-      .catch(err => { if (!cancelled) { setItemsError(err.message || 'Failed to load files'); setLists([]); setSpFolders([]); } })
-      .finally(() => { if (!cancelled) setItemsLoading(false); });
-    return () => { cancelled = true; };
-  }, [view, latestId, onFolders]);
-
-  // Reset drill-down path whenever the snapshot changes.
-  useEffect(() => { setSpPath([]); }, [latestId]);
+  const [pathSnapshot, setPathSnapshot] = useState(latestId);
+  const [spPath, setSpPath] = useState<string[]>([]);
+  if (pathSnapshot !== latestId) {
+    setPathSnapshot(latestId);
+    setSpPath([]);
+  }
+  const catalog = useRequest(useMemo(() => view !== 'content' || !latestId ? null :
+    async (signal: AbortSignal) => {
+      const [lists, folders] = await Promise.all([
+        walkAllPages((page, size) => SnapshotService.listSnapshotFiles(latestId, page, size, undefined,
+          { itemType: 'SHAREPOINT_LIST' }), SP_PAGE),
+        walkAllPages(async (page, size) => {
+          const r = await SnapshotService.getFolders(latestId, undefined, page, size);
+          return { content: r.content, totalPages: r.hasMore ? page + 1 : page };
+        }, 500),
+      ]);
+      if (!signal.aborted) onFolders?.(folders);
+      return { lists, folders };
+    }, [view, latestId, onFolders]));
+  const lists = useMemo(() => catalog.data?.lists ?? [], [catalog.data]);
+  const spFolders = useMemo(() => catalog.data?.folders ?? [], [catalog.data]);
 
   // SharePoint breadcrumb navigation (`spPath`) is local state and
   // bypasses the parent's selectedFolder-based clear. Drop the parent's
   // checked items whenever the user drills in/out so selections from one
   // list/folder don't survive into another.
-  useEffect(() => {
-    onSelectAll([], false);
-    // onSelectAll is a stable handler from the parent; only spPath
-    // should drive this clear.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spPath]);
+  const clearPathSelection = useEffectEvent(() => onSelectAll([], false));
+  useEffect(() => { clearPathSelection(); }, [spPath]);
 
   // Derive the site_label prefix ("Communication site/lists") from the list rows (or any folder).
   // Needed because folder_path is ABSOLUTE and we strip it to site-relative for navigation.
@@ -3565,40 +3544,42 @@ function SharePointView({
   const countUnder = useCallback((path: string) => spFolders.reduce(
     (n, f) => n + (isCovered(f.path, [path]) ? f.count ?? 0 : 0), 0), [spFolders]);
 
+  const firstPage = useMemo(() => view !== 'content' || !latestId || !spPath.length ? null :
+    async (signal: AbortSignal) => {
+      const data = await SnapshotService.listSnapshotFiles(latestId, 1, SP_PAGE, query,
+        { folder: currentPrefix, recursive: listIsCatalog });
+      if (!signal.aborted) onRows?.(data.content || []);
+      return data;
+    }, [view, latestId, currentPrefix, listIsCatalog, spPath.length, onRows, query]);
+  const rows = useRequest(firstPage);
+  const [extra, setExtra] = useState<{
+    request: typeof firstPage; page: number; items: SnapshotItemDetail[]; loading: boolean; error?: string;
+  }>({ request: firstPage, page: 1, items: [], loading: false });
+  if (extra.request !== firstPage) {
+    setExtra({ request: firstPage, page: 1, items: [], loading: false });
+  }
+  const items = useMemo(() => [...(rows.data?.content ?? []), ...extra.items], [rows.data, extra.items]);
+  const rowsTotal = rows.data?.totalElements ?? items.length;
+  const itemsLoading = catalog.loading || rows.loading;
+  const itemsError = catalog.error || rows.error || extra.error;
+  const moreLoading = extra.loading;
   const rowsRequest = useRef(0);
-  // The open folder's rows, page by page (catalogs: every row under the list).
-  useEffect(() => {
-    rowsRequest.current++;
-    setMoreLoading(false);
-    if (view !== 'content' || !latestId || spPath.length === 0) { setRows([]); setRowsTotal(0); return; }
-    let cancelled = false;
-    setItemsLoading(true);
-    setItemsError(null);
-    SnapshotService.listSnapshotFiles(latestId, 1, SP_PAGE, query,
-      { folder: currentPrefix, recursive: listIsCatalog })
-      .then(data => {
-        if (cancelled) return;
-        setRows(data.content || []); setRowsTotal(data.totalElements ?? (data.content || []).length); setRowsPage(1);
-        onRows?.(data.content || []);
-      })
-      .catch(err => { if (!cancelled) { setItemsError(err.message || 'Failed to load files'); setRows([]); } })
-      .finally(() => { if (!cancelled) setItemsLoading(false); });
-    return () => { cancelled = true; };
-  }, [view, latestId, currentPrefix, listIsCatalog, spPath.length, onRows, query]);
+  useEffect(() => () => { rowsRequest.current += 1; }, [firstPage]);
 
   const loadMore = () => {
-    if (!latestId || moreLoading) return;
-    setMoreLoading(true);
-    const request = rowsRequest.current;
-    SnapshotService.listSnapshotFiles(latestId, rowsPage + 1, SP_PAGE, query,
+    if (!latestId || moreLoading || !rows.data) return;
+    setExtra({ ...extra, loading: true });
+    const request = ++rowsRequest.current;
+    SnapshotService.listSnapshotFiles(latestId, extra.page + 1, SP_PAGE, query,
       { folder: currentPrefix, recursive: listIsCatalog })
       .then(data => {
         if (request !== rowsRequest.current) return;
-        setRows(prev => [...prev, ...(data.content || [])]); setRowsPage(p => p + 1);
+        setExtra({ request: firstPage, items: [...extra.items, ...(data.content || [])], page: extra.page + 1, loading: false });
         onRows?.(data.content || []);
       })
-      .catch(err => { if (request === rowsRequest.current) setItemsError(err.message || 'Failed to load files'); })
-      .finally(() => { if (request === rowsRequest.current) setMoreLoading(false); });
+      .catch(err => {
+        if (request === rowsRequest.current) setExtra({ ...extra, loading: false, error: err.message || 'Failed to load files' });
+      });
   };
 
   // What shows at the current level: at the root each library/list is a folder row (from its
@@ -3628,19 +3609,10 @@ function SharePointView({
   }, [lists, spFolders, items, spPrefix, spPath, currentPrefix, listIsCatalog, query]);
 
   // Subsites = live Graph lookup. Doesn't depend on snapshots.
-  const [allSubsites, setSubsites] = useState<Subsite[]>([]);
-  const subsites = allSubsites.filter(sub => matchesText(query, sub.displayName, sub.webUrl));
-  const [subsitesLoading, setSubsitesLoading] = useState(false);
-  const [subsitesError, setSubsitesError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (view !== 'subsites') return;
-    setSubsitesLoading(true); setSubsitesError(null);
-    SnapshotService.listSharePointSubsites(resourceId)
-      .then(data => setSubsites(data.subsites || []))
-      .catch(err => { setSubsitesError(err.message || 'Failed to load subsites'); setSubsites([]); })
-      .finally(() => setSubsitesLoading(false));
-  }, [view, resourceId]);
+  const { data: siteData, loading: subsitesLoading, error: subsitesError } = useRequest(
+    useMemo(() => view === 'subsites' ? () => SnapshotService.listSharePointSubsites(resourceId) : null,
+      [view, resourceId]));
+  const subsites = (siteData?.subsites ?? []).filter(sub => matchesText(query, sub.displayName, sub.webUrl));
 
   // Header box = the open level as a whole: inside a folder it ticks that folder's path (all of it, every
   // page and subfolder); at the root it ticks every library. Never just the loaded rows.
@@ -5343,7 +5315,7 @@ function GroupTeamsView({
 }) {
   const query = React.useContext(RecoverySearch);
   const [internalTab, setInternalTab] = useState<GroupTab>('site');
-  const activeTab: GroupTab = controlledTab ?? internalTab;
+  const requestedTab = controlledTab ?? internalTab;
   const setActiveTab = (next: GroupTab) => {
     if (controlledTab === undefined) setInternalTab(next);
     onTabChange?.(next);
@@ -5383,12 +5355,11 @@ function GroupTeamsView({
       .filter(t => tabCounts[t] > 0);
     return withContent.length ? withContent : (['site', 'mail', 'channels'] as GroupTab[]);
   }, [tabCounts]);
+  const activeTab = loading || visibleTabs.includes(requestedTab) ? requestedTab : visibleTabs[0];
+  const publishTab = useEffectEvent((tab: GroupTab) => onTabChange?.(tab));
   useEffect(() => {
-    if (!loading && !visibleTabs.includes(activeTab)) {
-      setActiveTab(visibleTabs[0]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, visibleTabs.join('|')]);
+    if (requestedTab !== activeTab) publishTab(activeTab);
+  }, [requestedTab, activeTab]);
 
   const visibleItems = useMemo(
     () => items.filter(i => groupTabMatches(activeTab, i.itemType)),
@@ -5408,11 +5379,8 @@ function GroupTeamsView({
     () => items.filter(i => (i.itemType || '').toUpperCase() === 'GROUP_MAILBOX_POST'),
     [items],
   );
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
-  useEffect(() => {
-    if (activeTab !== 'mail') return;
-    if (!selectedThreadId && mailThreads.length) setSelectedThreadId(mailThreads[0].externalId);
-  }, [activeTab, mailThreads, selectedThreadId]);
+  const [threadChoice, setSelectedThreadId] = useState<string | null>(null);
+  const selectedThreadId = mailThreads.find(t => t.externalId === threadChoice)?.externalId ?? mailThreads[0]?.externalId;
 
   const postsInThread = useMemo(() => {
     if (!selectedThreadId) return [];
@@ -5425,12 +5393,8 @@ function GroupTeamsView({
       });
   }, [mailPosts, selectedThreadId, query]);
 
-  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
-  useEffect(() => { setSelectedPostId(null); }, [selectedThreadId]);
-  useEffect(() => {
-    if (activeTab !== 'mail') return;
-    if (postsInThread.length && !postsInThread.some(p => p.id === selectedPostId)) setSelectedPostId(postsInThread[0].id);
-  }, [activeTab, postsInThread, selectedPostId]);
+  const [postChoice, setSelectedPostId] = useState<string | null>(null);
+  const selectedPostId = postsInThread.some(p => p.id === postChoice) ? postChoice : postsInThread[0]?.id;
   const selectedPost = useMemo(
     () => postsInThread.find(p => p.id === selectedPostId) || null,
     [postsInThread, selectedPostId],
@@ -5468,13 +5432,9 @@ function GroupTeamsView({
     }
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [items, channelMessages]);
-  const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
-  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (activeTab !== 'channels') return;
-    if (!selectedChannel && channels.length) setSelectedChannel(channels[0]);
-  }, [activeTab, channels, selectedChannel]);
+  const [channelChoice, setSelectedChannel] = useState<string | null>(null);
+  const [messageChoice, setSelectedMessageId] = useState<string | null>(null);
+  const selectedChannel = channelChoice && channels.includes(channelChoice) ? channelChoice : channels[0];
 
   const messagesInChannel = useMemo(() => {
     if (!selectedChannel) return [];
@@ -5487,10 +5447,7 @@ function GroupTeamsView({
       });
   }, [channelMessages, selectedChannel, query]);
 
-  useEffect(() => {
-    if (activeTab !== 'channels') return;
-    if (messagesInChannel.length && !messagesInChannel.some(m => m.id === selectedMessageId)) setSelectedMessageId(messagesInChannel[0].id);
-  }, [activeTab, messagesInChannel, selectedMessageId]);
+  const selectedMessageId = messagesInChannel.some(m => m.id === messageChoice) ? messageChoice : messagesInChannel[0]?.id;
 
   const selectedMessage = useMemo(
     () => messagesInChannel.find(m => m.id === selectedMessageId) || null,
@@ -5722,7 +5679,7 @@ function GroupTeamsView({
                     <button
                       key={th.externalId}
                       className={`folder-item ${selectedThreadId === th.externalId ? 'active' : ''}`}
-                      onClick={() => setSelectedThreadId(th.externalId)}
+                      onClick={() => { setSelectedThreadId(th.externalId); setSelectedPostId(null); }}
                       title={topic}
                     >
                       <span className="folder-name">{topic}</span>
@@ -6778,12 +6735,7 @@ export default function Recovery() {
   // and expand inline to see its surfaces. Users with a single surface render flat.
   const [expandedIdentities, setExpandedIdentities] = useState<Set<string>>(new Set());
 
-  // Snapshot selection
-  const [snapshots, setSnapshots] = useState<SnapshotItem[]>([]);
-  const [selectedSnapshotId, setSelectedSnapshotId] = useState<string>('');
-  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
   const [snapshotRetry, setSnapshotRetry] = useState(0);
-  const [resolverFailed, setResolverFailed] = useState(false);
 
   // Active tab inside GroupTeamsView (M365 Groups / Entra Groups /
   // Teams Channels). Lifted into the parent so the Download / Recover
@@ -6826,9 +6778,8 @@ export default function Recovery() {
   // separate from `archiveFolder` (which is navigation only) so the user can
   // EITHER tick whole folders (folder-level PST) OR navigate into a folder and
   // tick individual items (item-level PST) — the two no longer collide.
-  const pendingFolder = useRef<{ archive: boolean; path: string } | null>(null);
+  const [pendingFolder, setPendingFolder] = useState<{ archive: boolean; path: string } | null>(null);
   const [archiveFolderChecked, setArchiveFolderChecked] = useState<Set<string>>(new Set());
-  const [archiveFolders, setArchiveFolders] = useState<SnapshotFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
   const [folderLoadFailed, setFolderLoadFailed] = useState(false);
   const [folderRetry, setFolderRetry] = useState(0);
@@ -6883,8 +6834,6 @@ export default function Recovery() {
   // because the two fetch paths use different endpoints and their
   // selected state should not cross-contaminate when the user switches
   // content-type tabs.
-  // Tokens for the folder id-walks above (generic / archive / OneDrive): the latest click wins.
-  const folderTicksRef = useRef(folderTicks());
   const [genericFolderSelected, setGenericFolderSelected] = useState<Set<string>>(new Set());
 
   // Items the user explicitly UN-ticked while a folder checkbox was
@@ -6915,7 +6864,7 @@ export default function Recovery() {
   // changes into local state so the UI reflects the restored URL. The
   // wrapped setters below push state → URL on user actions; this effect
   // closes the loop URL → state on history navigation.
-  useEffect(() => {
+  const applyNavigation = useEffectEvent((searchParams: URLSearchParams) => {
     const t = searchParams.get('tab');
     let currentTab = t && (CONTENT_TABS as string[]).includes(t) ? (t as ContentType) : activeContentType;
     // Shared + room mailboxes have no OneDrive — redirect deep-links to Mail.
@@ -6931,7 +6880,6 @@ export default function Recovery() {
       setArchiveSelected(false);
       setArchiveFolder(null);
       setArchiveFolderChecked(new Set());
-      folderTicksRef.current.reset();
     }
     const v = searchParams.get('view');
     const nextView = v === 'recent' ? 'recent' : 'my-drive';
@@ -6946,8 +6894,8 @@ export default function Recovery() {
     if (nextFolder !== selectedFolder) setSelectedFolder(nextFolder);
     const nextChatId = currentTab === 'chats' ? searchParams.get('chatId') : null;
     if (nextChatId !== selectedChatId) setSelectedChatId(nextChatId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  });
+  useEffect(() => { applyNavigation(searchParams); }, [searchParams]);
 
   // Recovery items - server-side paginated
   const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[]>([]);
@@ -6986,14 +6934,6 @@ export default function Recovery() {
   // (early-return while folders loaded) and AGAIN when loading flipped
   // false, firing the same /mail request twice per selection.
   const [foldersReadyKey, setFoldersReadyKey] = useState('');
-  // Set by the resolver-swap effect below to the snapshot id it is about
-  // to move selectedSnapshotId to. While the two disagree, the items
-  // effect skips its run: selectedSnapshotId is transiently stale (the
-  // auto-seed or the previous tab's id) and fetching with it would issue
-  // a second, wrong-snapshot request. Null whenever the active tab has no
-  // resolver entry, so non-M365 resources and manual Version-dropdown
-  // picks are never gated.
-  const pendingSnapSwapRef = useRef<string | null>(null);
   // Full view identity ("snapId|tab|folder|sort|search") of the last
   // items fetch this effect issued. The items effect re-runs on dep
   // changes that don't alter WHAT to fetch (foldersReadyKey flipping when
@@ -7006,7 +6946,7 @@ export default function Recovery() {
   // A's folders + first items page instantly from here, then a background
   // revalidate refreshes the entry. Keyed strictly by snapshotId, so a
   // new Gold batch (new snapshot ids) naturally misses and refetches.
-  const foldersCacheRef = useRef<Map<string, { folders: SnapshotFolder[]; hasMore: boolean }>>(new Map());
+  const [folderCache, setFolderCache] = useState(() => new Map<string, { folders: SnapshotFolder[]; hasMore: boolean }>());
   const itemsCacheRef = useRef<Map<string, { items: RecoveryItem[]; total: number; totalPages: number }>>(new Map());
   // Flips to the "<snapshotId>|<tab>" of the current chats view after the
   // initial auto-scroll-to-bottom has run. The top-edge pagination trigger
@@ -7125,93 +7065,30 @@ export default function Recovery() {
     rows?.[rows.length - 1]?.focus();
   }, [resourcesFetching]);
 
-  // Per-content-tab snapshot resolver. The backend returns the latest
-  // COMPLETED snapshot per tab (mail / onedrive / contacts / calendar /
-  // chats) — no snapshot dropdown to surface to the user. Clicking a tab
-  // auto-jumps to the right snapshot ID.
-  const [contentSnapshots, setContentSnapshots] = useState<ContentSnapshotsResponse | null>(null);
-  // Staleness key for the resolver fetch below — same pattern as
-  // foldersKeyRef. Without it, switching resources while a slow
-  // resolver response is in flight let the OLD resource's payload land
-  // last and win: clicking John Lucas then Jason Rue rendered Lucas's
-  // snapshot ids, tab badges and file list under Rue's header
-  // (2026-07-14 — Lucas's resolver was slow because his failed
-  // force-fulls left ~199k metadata rows). Every downstream fetch keys
-  // off this state, so guarding the root guards the whole page.
-  const contentSnapshotsKeyRef = useRef(0);
-
-  // Each tab has a distinct child resource. Keep the exact choice on
-  // that tab, even when two points have identical timestamps.
+  // Keep the timeline and content resolver together. Changing resources
+  // hides both results immediately, even while the previous call finishes.
+  const resourceKey = selectedResource?.id;
+  const loadTimeline = useMemo(() => {
+    if (!resourceKey) return null;
+    return async () => {
+      const [list, content] = await Promise.all([
+        SnapshotService.listByResource(resourceKey, 1, 200, true).catch(() => ({ content: [] })),
+        SnapshotService.getContentSnapshots(resourceKey).catch(() => null),
+      ]);
+      return { snapshots: list.content || [], content };
+    };
+  }, [resourceKey]);
+  const timeline = useRequest(loadTimeline, snapshotRetry);
+  const snapshots = useMemo(() => timeline.data?.snapshots ?? [], [timeline.data]);
+  const contentSnapshots = timeline.data?.content ?? null;
+  const snapshotsLoading = timeline.loading;
+  const resolverFailed = selectedResource?.kind === 'entra_user' && !snapshotsLoading && !contentSnapshots;
   const [pinnedPoints, setPinnedPoints] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (!selectedResource) {
-      contentSnapshotsKeyRef.current++;
-      setSnapshotsLoading(false);
-      setSnapshots([]);
-      setSelectedSnapshotId('');
-      setContentSnapshots(null);
-      return;
-    }
-
-    // Switching resources must invalidate the previously-selected
-    // snapshot — otherwise the auto-seed below (`prev || newest.id`)
-    // keeps the old resource's snapshot id, and Download/Recover fire
-    // with a mismatched snapshot (items belong to the new resource's
-    // snapshots, not the old one → backend returns "No items found").
-    setSelectedSnapshotId('');
-    setSelectedItems(new Set());
-    // A recovery point picked on the previous resource says nothing
-    // about this one's backup history.
+  const [pinnedResource, setPinnedResource] = useState(resourceKey);
+  if (pinnedResource !== resourceKey) {
+    setPinnedResource(resourceKey);
     setPinnedPoints({});
-    setSnapshotsLoading(true);
-    setResolverFailed(false);
-    const myKey = ++contentSnapshotsKeyRef.current;
-    Promise.all([
-      // Sparkline needs the historical snapshot list (date + size). For
-      // ENTRA_USER parents the real content bytes live on Tier 2 children
-      // (USER_MAIL / USER_ONEDRIVE / …), not on the parent itself — so
-      // we ask the backend to include child snapshots. Other resource
-      // kinds (Tier 1 MAILBOX, etc.) have no children and the flag is a
-      // no-op for them.
-      SnapshotService.listByResource(selectedResource.id, 1, 200, true).catch(() => ({ content: [] })),
-      // Content-snapshots only exists for M365 parents — for Azure DB /
-      // VM / SharePoint / Power BI the endpoint can 404. Swallow the
-      // error locally so the Promise.all still resolves and `snapshots`
-      // gets populated (otherwise the whole effect rejected and the
-      // Download toolbar never saw a snapshot to latch onto).
-      SnapshotService.getContentSnapshots(selectedResource.id).catch(() => null),
-    ])
-      .then(([list, content]) => {
-        if (myKey !== contentSnapshotsKeyRef.current) return; // stale — a newer resource was selected
-        const snapList = list.content || [];
-        setSnapshots(snapList);
-        setContentSnapshots(content);
-        if (selectedResource.kind === 'entra_user' && !content) {
-          setResolverFailed(true);
-          return;
-        }
-        // Auto-seed selectedSnapshotId for kinds that don't flow through
-        // the M365 content-snapshot resolver (Azure DB / VM / SharePoint
-        // / Power BI). Without this the Download / Recover buttons stay
-        // permanently disabled — hasSnapshot depends on it. Skip if the
-        // caller already picked one.
-        const newestCompleted = snapList
-          .filter((s) => (s.status || '').toUpperCase() === 'COMPLETED')
-          .sort((a, b) => {
-            const ta = parseAsUtc(a.createdAt)?.getTime() ?? 0;
-            const tb = parseAsUtc(b.createdAt)?.getTime() ?? 0;
-            return tb - ta;
-          })[0];
-        if (newestCompleted) {
-          setSelectedSnapshotId(prev => prev || newestCompleted.id);
-        }
-      })
-      .catch(console.error)
-      .finally(() => {
-        if (myKey === contentSnapshotsKeyRef.current) setSnapshotsLoading(false);
-      });
-  }, [selectedResource, snapshotRetry]);
+  }
 
   // Resolver entry for the active tab (null on non-M365 kinds and on
   // tabs with nothing backed up yet).
@@ -7233,20 +7110,18 @@ export default function Recovery() {
     ? [] : pointTimeline(snapshots, activeContentEntry),
   [missingTab, resolverFailed, snapshots, activeContentEntry]);
 
-  useEffect(() => {
-    const pinned = pinnedPoints[activeContentType];
-    const target = pinned && tabSnapshots.some(s => s.id === pinned && s.status?.toUpperCase() === 'COMPLETED')
-      ? pinned : activeContentEntry?.snapshotId ?? null;
-    // Keep the items effect from querying a sibling during a tab switch.
-    pendingSnapSwapRef.current = target;
-    if (missingTab) setSelectedSnapshotId('');
-    else if (target) setSelectedSnapshotId(target);
-  }, [missingTab, activeContentEntry, activeContentType, tabSnapshots, pinnedPoints]);
+  const newestPoint = useMemo(() => snapshots
+    .filter(s => s.status?.toUpperCase() === 'COMPLETED')
+    .sort((a, b) => (parseAsUtc(b.createdAt)?.getTime() ?? 0) - (parseAsUtc(a.createdAt)?.getTime() ?? 0))[0]?.id,
+  [snapshots]);
+  const pinned = pinnedPoints[activeContentType];
+  const selectedSnapshotId = missingTab || resolverFailed ? '' :
+    pinned && tabSnapshots.some(s => s.id === pinned && s.status?.toUpperCase() === 'COMPLETED')
+      ? pinned : activeContentEntry?.snapshotId ?? newestPoint ?? '';
 
   const handleSelectVersion = useCallback((id: string) => {
     if (!tabSnapshots.some(s => s.id === id && s.status?.toUpperCase() === 'COMPLETED')) return;
     setPinnedPoints(prev => ({ ...prev, [activeContentType]: id }));
-    setSelectedSnapshotId(id);
   }, [tabSnapshots, activeContentType]);
 
   const search = useRecoverySearch(JSON.stringify([
@@ -7254,6 +7129,15 @@ export default function Recovery() {
   ]));
   const debouncedSearch = search.applied;
   const itemSearch = search.query;
+
+  // The folder tree and chat readiness gate must agree even for older
+  // versions. During a tab switch the previous selection can linger for
+  // one render, so only prefer a point on the current tab's timeline.
+  const directMailbox = ['mailbox', 'shared_mailbox', 'room_mailbox'].includes(selectedResource?.kind ?? '');
+  const folderSnapshotId = (selectedSnapshotId && tabSnapshots.some(s => s.id === selectedSnapshotId)
+    ? selectedSnapshotId : null)
+    || contentSnapshots?.byContent[activeContentType as ContentTab]?.snapshotId
+    || (directMailbox ? selectedSnapshotId : null);
 
   // Fresh load: any time the underlying filter (snapshot / tab / folder /
   // search) changes, reset to page 1, kill any in-flight older fetch via
@@ -7303,17 +7187,6 @@ export default function Recovery() {
       return;
     }
 
-    // The resolver-swap effect above is about to move selectedSnapshotId
-    // to the active tab's child snapshot, but this run still sees the old
-    // value (the auto-seed or the previous tab's id). Skip — the re-run
-    // arrives in the next commit with the right id. Firing here was one
-    // source of doubled /mail requests per selection.
-    if (pendingSnapSwapRef.current && pendingSnapSwapRef.current !== selectedSnapshotId) {
-      clearItems(true);
-      return;
-    }
-    pendingSnapSwapRef.current = null; // swap observed (or none pending)
-
     const isChats = activeContentType === 'chats';
 
     // Only CHATS waits for the folders fetch: its folders response
@@ -7322,11 +7195,9 @@ export default function Recovery() {
     // the selected chat. Non-chats tabs fire immediately and let the
     // left-rail folder list populate in parallel — folders (~1s) must not
     // gate the dominant items fetch (~3.6s).
-    function waitForChatFolders(kind: string): boolean {
+    function waitForChatFolders(): boolean {
       if (!isChats) return false;
-      const entry = contentSnapshots?.byContent[activeContentType as ContentTab];
-      const isDirectMailbox = kind === 'mailbox' || kind === 'shared_mailbox' || kind === 'room_mailbox';
-      const foldersSnapId = entry?.snapshotId || (isDirectMailbox ? selectedSnapshotId : null);
+      const foldersSnapId = folderSnapshotId;
       if (!foldersSnapId) {
         // No chats snapshot for this resource — same empty state as
         // having no snapshot selected. The folders effect won't fetch
@@ -7338,15 +7209,13 @@ export default function Recovery() {
         // Folders (and the first-chat auto-select) aren't ready for THIS
         // snapshot identity yet. Hold in a loading state — the folders
         // effect sets foldersReadyKey when it settles (batched with the
-        // auto-selected chat), re-running us exactly once. The identity
-        // is derived from the resolver, NOT `${selectedSnapshotId}|tab`,
-        // because selectedSnapshotId lags the resolver transiently.
+        // auto-selected chat), re-running us exactly once.
         clearItems(true);
         return true;
       }
       return false;
     }
-    if (waitForChatFolders(selectedResource.kind)) return;
+    if (waitForChatFolders()) return;
 
     // OneDrive "Recent": drop the folder filter, order by
     // lastModifiedDateTime DESC, and take ONE bounded page — Recent is a
@@ -7513,27 +7382,18 @@ export default function Recovery() {
     // foldersLoading is deliberately NOT a dep: it caused a second
     // identical items fetch when it flipped false. foldersReadyKey (set
     // once per folder identity) replaced it for the chats gate.
-  }, [missingTab, itemRetry, selectedSnapshotId, selectedResource, activeContentType, selectedFolder, selectedChatId, itemSearch, oneDriveView, oneDriveSort, foldersReadyKey, contentSnapshots, archiveSelected, archiveFolder]);
+  }, [folderSnapshotId, requestNextPage, missingTab, itemRetry, selectedSnapshotId, selectedResource, activeContentType, selectedFolder, selectedChatId, itemSearch, oneDriveView, oneDriveSort, foldersReadyKey, contentSnapshots, archiveSelected, archiveFolder]);
 
   // Load the archive's real folder list (full nested paths) so the Online
   // Archive section renders its retained folder hierarchy instead of one flat
   // bucket. Archive folders are shared across kinds (mail/contacts), so this
   // fetches once per archive snapshot.
-  useEffect(() => {
-    const snap = contentSnapshots?.byContent?.archive?.snapshotId;
-    if (!snap || !(activeContentType === 'mail' || activeContentType === 'contacts')) {
-      setArchiveFolders([]);
-      return;
-    }
-    let alive = true;
-    // Per-kind folders + counts (mail vs contacts vs calendar) — a shared
-    // archive folder holds all kinds, so counts must be category-scoped or the
-    // Contacts tab shows the mail total.
-    SnapshotService.getArchiveFolders(snap, activeContentType as ContentTab)
-      .then(r => { if (alive) setArchiveFolders(r.content || []); })
-      .catch(() => { if (alive) setArchiveFolders([]); });
-    return () => { alive = false; };
-  }, [contentSnapshots, activeContentType]);
+  const archiveId = contentSnapshots?.byContent?.archive?.snapshotId;
+  const archiveListing = useRequest(useMemo(() =>
+    archiveId && (activeContentType === 'mail' || activeContentType === 'contacts')
+      ? () => SnapshotService.getArchiveFolders(archiveId, activeContentType) : null,
+  [archiveId, activeContentType]));
+  const archiveFolders = useMemo(() => archiveListing.data?.content ?? [], [archiveListing.data]);
 
   // Complete archive folder tree. /folders only returns folders that have
   // DIRECT items, so a nesting level that only holds more subfolders would be
@@ -7549,8 +7409,16 @@ export default function Recovery() {
   const selectionPending: PendingFolder[] = [];
 
   // Folder of every row the user has loaded: tells whether a picked id is already inside a ticked folder.
-  const idFolderRef = useRef(new Map<string, string>());
-  useMemo(() => { for (const it of recoveryItems) idFolderRef.current.set(it.id, it.folderPath || ''); }, [recoveryItems]);
+  const [knownFolders, setKnownFolders] = useState(() => new Map<string, string>());
+  const [indexedItems, setIndexedItems] = useState(recoveryItems);
+  if (indexedItems !== recoveryItems) {
+    setIndexedItems(recoveryItems);
+    if (recoveryItems.length) {
+      const next = new Map(knownFolders);
+      for (const row of recoveryItems) next.set(row.id, row.folderPath || '');
+      setKnownFolders(next);
+    }
+  }
   const tickedFolders = useMemo<Set<string>>(() => (siteFolderSelected.size ? siteFolderSelected
     : archiveSelected ? archiveFolderChecked
     : activeContentType === 'onedrive' ? oneDriveFolderSelected
@@ -7558,13 +7426,13 @@ export default function Recovery() {
   [siteFolderSelected, archiveSelected, archiveFolderChecked, activeContentType, oneDriveFolderSelected, genericFolderSelected]);
   // What restore / download send and what the counter shows (see folderScope).
   const selectionScope = folderScope({
-    ticked: tickedFolders, selectedIds: selectedItems, folderOf: id => idFolderRef.current.get(id),
+    ticked: tickedFolders, selectedIds: selectedItems, folderOf: id => knownFolders.get(id),
     excluded: folderExcludedIds, folders: siteFolderSelected.size ? siteFolders : archiveSelected ? archiveFolders : folders,
   });
   const checkFolder = folderChecks(
     tickedFolders,
-    selectionScope.itemIds.map(id => idFolderRef.current.get(id) ?? ''),
-    selectionScope.excludedItemIds.map(id => idFolderRef.current.get(id) ?? ''),
+    selectionScope.itemIds.map(id => knownFolders.get(id) ?? ''),
+    selectionScope.excludedItemIds.map(id => knownFolders.get(id) ?? ''),
   );
   function selectLoaded(checked: boolean) {
     if (activeContentType === 'chats') setThreadChatId(null);
@@ -7575,11 +7443,11 @@ export default function Recovery() {
 
   // Lazily loaded pages under a ticked folder show ticked (unless the user unticked the row). The site
   // view's rows are checked against the ticks where it renders them (isCovered).
-  useEffect(() => {
-    if (!tickedFolders.size) return;
-    const add = recoveryItems.filter(it => isCovered(it.folderPath, tickedFolders) && !folderExcludedIds.has(it.id)).map(it => it.id);
-    if (add.length) setSelectedItems(prev => (add.every(id => prev.has(id)) ? prev : new Set([...prev, ...add])));
-  }, [recoveryItems, tickedFolders, folderExcludedIds]);
+  if (tickedFolders.size) {
+    const add = recoveryItems.filter(it => !selectedItems.has(it.id) && isCovered(it.folderPath, tickedFolders)
+      && !folderExcludedIds.has(it.id)).map(it => it.id);
+    if (add.length) setSelectedItems(new Set([...selectedItems, ...add]));
+  }
 
   // Append next page when itemPage advances (driven by the scroll handler
   // below). Separate effect so the fresh-load above doesn't re-run on every
@@ -7646,7 +7514,9 @@ export default function Recovery() {
       .catch(() => {
         if (myKey === requestKeyRef.current) setPagination({ ...pagination, status: 'failed' });
       });
-  }, [pagination]);
+  }, [pagination, loadingMore, selectedSnapshotId, activeContentType, oneDriveView,
+    selectedChatId, selectedFolder, oneDriveSort, contentSnapshots?.byContent?.archive,
+    archiveSelected, archiveFolder, itemSearch, requestNextPage]);
 
   // Infinite-scroll trigger. For non-chat tabs it fires near the BOTTOM of
   // the list (within 200px) so pagination feels truly end-of-page. For
@@ -7685,116 +7555,68 @@ export default function Recovery() {
   // |schema` (URL-synced inside AzureDbView), not in activeContentType —
   // include that value so switching between Configuration / Database /
   // Schema also resets the checkbox state.
-  useEffect(() => {
+  const selectionKey = JSON.stringify([resourceKey, selectedSnapshotId, activeContentType, searchParams.get('tab'),
+    selectedFolder, selectedChatId, archiveSelected, archiveFolder]);
+  const [previousSelection, setPreviousSelection] = useState(selectionKey);
+  if (previousSelection !== selectionKey) {
+    setPreviousSelection(selectionKey);
     setSelectedItem(null);
     setSelectedItems(new Set());
     setThreadChatId(null);
     setOneDriveFolderSelected(new Set());
     // A click in the other mailbox switches snapshots. Carry only the
     // folder that triggered the switch across this selection reset.
-    const pending = pendingFolder.current;
-    pendingFolder.current = null;
+    const pending = pendingFolder;
+    setPendingFolder(null);
     setGenericFolderSelected(new Set(pending && !archiveSelected && !pending.archive ? [pending.path] : []));
     setArchiveFolderChecked(new Set(pending && archiveSelected && pending.archive ? [pending.path] : []));
     setSiteFolderSelected(new Set());
     setFolderExcludedIds(new Set());
-    idFolderRef.current.clear();
-    folderTicksRef.current.reset();
+    setKnownFolders(new Map());
     // Online Archive navigates by archiveFolder, not selectedFolder: opening Big-Real kept 50 rows picked
     // in "all archive" view (1,405 selected for a 1,355-message folder). Opening a folder starts clean.
-  }, [selectedSnapshotId, activeContentType, searchParams.get('tab'), selectedFolder, selectedChatId, archiveSelected, archiveFolder]);
+  }
 
   // Left-panel grouping is uniform across mail / onedrive / contacts /
   // chats — all driven by the active tab's snapshot's distinct folder_paths.
   // Chats use "chats/<friendly name>" as their path. Calendar has its own
   // layout and skips this entirely.
   //
-  // Important: we derive the snapshot id FROM THE RESOLVER (contentSnapshots
-  // + activeContentType), not from selectedSnapshotId. selectedSnapshotId is
-  // a derived cached state — the tab-click flips activeContentType one render
-  // BEFORE the resolver updates selectedSnapshotId, so an effect keyed on
-  // selectedSnapshotId would fire twice per tab switch: once with the
-  // previous tab's id (wrong — leaks its folders into the new panel), then
-  // correctly. Deriving directly fires exactly once per tab switch with the
-  // right id. The requestKey is kept as a safety net for edge cases (e.g.
-  // overlapping resource switches).
+  const resolveChat = useEffectEvent((folders: SnapshotFolder[]) =>
+    initialChatSelection(folders, searchParams.get('chatId'), searchParams.get('folder')));
+  const snapId = selectedResource && activeContentType !== 'calendar'
+    && !DEDICATED_RECOVERY_VIEWS.has(selectedResource.kind)
+    && (!contentSnapshots?.resourceId || contentSnapshots.resourceId === resourceKey)
+    ? folderSnapshotId : null;
+  const readyKey = snapId ? `${snapId}|${activeContentType}` : '';
+  const folderView = JSON.stringify([resourceKey, readyKey, folderRetry]);
+  const [currentFolderView, setCurrentFolderView] = useState('');
+  if (currentFolderView !== folderView) {
+    setCurrentFolderView(folderView);
+    const cached = folderCache.get(readyKey);
+    setFoldersLoadingMore(false);
+    setFolderLoadFailed(false);
+    setFolders(cached?.folders ?? []);
+    setCollapsedFolders(new Set());
+    setFoldersHasMore(cached?.hasMore ?? false);
+    setFoldersLoading(!!snapId && !cached);
+    setFoldersReadyKey(cached ? readyKey : '');
+    if (cached && activeContentType === 'chats') {
+      const selection = initialChatSelection(cached.folders, searchParams.get('chatId'), searchParams.get('folder'));
+      setSelectedChatId(selection.chatId);
+      setSelectedFolder(selection.folder);
+    }
+  }
+
+  const hasCachedFolders = useEffectEvent((key: string) => folderCache.has(key));
   useEffect(() => {
-    function stopFolderLoad() {
+    if (!snapId) {
       folderCursor.current = null;
       foldersKeyRef.current++;
       foldersInflightRef.current = '';
-      setFoldersLoading(false);
-    }
-    setFoldersLoadingMore(false);
-    setFolderLoadFailed(false);
-    setFolders([]);
-    setCollapsedFolders(new Set());
-    setFoldersHasMore(false);
-    // Don't reset selectedFolder here — the URL-sync effect is the
-    // single source of truth for that value now. Resetting would
-    // clobber a restored folder when the user presses browser back.
-
-    if (activeContentType === 'calendar' || !selectedResource || DEDICATED_RECOVERY_VIEWS.has(selectedResource.kind)) {
-      stopFolderLoad();
       return;
     }
-    // The resolver payload still belongs to a previously-selected
-    // resource (its refresh is in flight) — deriving a snapshot id from
-    // it here would refetch the OLD resource's folders during the
-    // transition. The effect re-runs when the new resolver lands.
-    if (contentSnapshots?.resourceId && selectedResource && contentSnapshots.resourceId !== selectedResource.id) {
-      stopFolderLoad();
-      return;
-    }
-    // Tier 2 (USER_MAIL / USER_ONEDRIVE / …) ships a resolver
-    // byContent[tab] → snapshotId. Tier 1 direct mailboxes (MAILBOX /
-    // SHARED_MAILBOX / ROOM_MAILBOX / GROUP_MAILBOX) have no resolver
-    // entry but they DO have snapshots of their own — fall back to
-    // selectedSnapshotId so the folders API still fires for them.
-    const entry = contentSnapshots?.byContent[activeContentType as ContentTab];
-    const kind = selectedResource?.kind;
-    const isDirectMailbox = kind === 'mailbox' || kind === 'shared_mailbox' || kind === 'room_mailbox';
-    // Follow the VERSION the user is looking at, not just the resolver's
-    // latest. 2026-08-11 (QA TMV-003): the item list queries
-    // selectedSnapshotId while this tree was pinned to
-    // `entry.snapshotId` forever, so picking an older version left the
-    // left rail showing the newest snapshot's folders and counts beside
-    // an older snapshot's items — two different points in time on one
-    // screen, and the counts are what an operator uses to decide what to
-    // restore. Only honoured when selectedSnapshotId belongs to THIS
-    // tab's timeline: mid-tab-switch it still holds the previous tab's
-    // id (the resolver-swap effect lands one commit later), and that id
-    // would fetch the wrong surface's folders.
-    const isTabScopedSelection = !!selectedSnapshotId
-      && tabSnapshots.some(s => s.id === selectedSnapshotId);
-    const snapId = (isTabScopedSelection ? selectedSnapshotId : null)
-      || entry?.snapshotId
-      || (isDirectMailbox ? selectedSnapshotId : null);
-    if (!snapId) {
-      stopFolderLoad();
-      return;
-    }
-
-    // The snapshot identity this run fetches for. Doubles as the items
-    // effect's chats readiness key and the folders cache key.
-    const readyKey = `${snapId}|${activeContentType}`;
-
-    // SWR: cached folders render instantly — including the chats
-    // first-chat auto-select — and readiness is marked synchronously so
-    // the chats items gate opens without waiting on the network. The
-    // fetch below then runs as a background revalidate.
-    const cached = foldersCacheRef.current.get(readyKey);
-    if (cached) {
-      setFolders(cached.folders);
-      setFoldersHasMore(cached.hasMore);
-      if (activeContentType === 'chats') {
-        const selection = initialChatSelection(cached.folders, searchParams.get('chatId'), searchParams.get('folder'));
-        setSelectedChatId(selection.chatId);
-        setSelectedFolder(selection.folder);
-      }
-      setFoldersReadyKey(readyKey);
-    }
-
+    const cached = hasCachedFolders(readyKey);
     // StrictMode in dev intentionally mounts/unmounts each effect twice
     // — guard against the duplicate call landing on the same (snap, tab)
     // pair. In production builds this is a no-op.
@@ -7835,7 +7657,6 @@ export default function Recovery() {
 
     const myKey = ++foldersKeyRef.current;
     folderCursor.current = { snapId, itemType: itemTypeForFolders, size: firstPageSize, page: 1, busy: false };
-    setFoldersLoading(!cached);
     SnapshotService.getFolders(snapId, itemTypeForFolders, 1, firstPageSize)
       .then((resp) => {
         const data = resp.content;
@@ -7843,9 +7664,10 @@ export default function Recovery() {
         // Warm the cache even if this response is stale for the CURRENT
         // view — it's keyed by its own request identity, so a revisit
         // still benefits. The guard below protects live state only.
-        swrCachePut(foldersCacheRef.current, readyKey, {
-          folders: folderList,
-          hasMore: !!resp.hasMore,
+        setFolderCache(previous => {
+          const next = new Map(previous);
+          swrCachePut(next, readyKey, { folders: folderList, hasMore: !!resp.hasMore });
+          return next;
         });
         if (myKey !== foldersKeyRef.current) return; // stale — a newer request started
         if (!cached) {
@@ -7854,7 +7676,7 @@ export default function Recovery() {
           // Chats tab: no "All" — auto-pick the top chat so the message list
           // opens on real content instead of an aggregate view.
           if (activeContentType === 'chats') {
-            const selection = initialChatSelection(data, searchParams.get('chatId'), searchParams.get('folder'));
+            const selection = resolveChat(data);
             setSelectedChatId(selection.chatId);
             setSelectedFolder(selection.folder);
           }
@@ -7882,7 +7704,7 @@ export default function Recovery() {
           foldersInflightRef.current = '';
         }
       });
-  }, [folderRetry, contentSnapshots, activeContentType, selectedSnapshotId, tabSnapshots, selectedResource?.kind, selectedResource?.id]);
+  }, [folderView, activeContentType, snapId, readyKey]);
 
   const handleFolderListScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const cursor = folderCursor.current;
@@ -7917,7 +7739,6 @@ export default function Recovery() {
       return;
     }
     setSelectedResource(resource);
-    setSelectedSnapshotId('');
     setSelectedItem(null);
     setSelectedItems(new Set());
     // Resource switch: new resource means a completely different data set,
@@ -7929,7 +7750,6 @@ export default function Recovery() {
 
   const toggleSelectItem = (itemId: string) => {
     if (activeContentType === 'chats') setThreadChatId(null);
-    folderTicksRef.current.touch(itemId); // a folder still loading must not undo this click
     const deselecting = selectedItems.has(itemId);
     setSelectedItems(prev => {
       const next = new Set(prev);
@@ -7965,22 +7785,22 @@ export default function Recovery() {
     if (!folderPath.trim() || (!ticked.has(folderPath) && isCovered(folderPath, ticked))) return;
     const untick = ticked.has(folderPath);
     setTicked(prev => toggleFolderRoot(prev, folderPath));
-    const under = (id: string) => isCovered(idFolderRef.current.get(id), [folderPath]);
+    const under = (id: string) => isCovered(knownFolders.get(id), [folderPath]);
     if (untick) {
       // Rows this tick covered go, unless another tick still covers them; its exclusions lapse.
       const others = [...ticked].filter(t => t !== folderPath);
-      setSelectedItems(prev => new Set([...prev].filter(id => !under(id) || isCovered(idFolderRef.current.get(id), others))));
+      setSelectedItems(prev => new Set([...prev].filter(id => !under(id) || isCovered(knownFolders.get(id), others))));
       setFolderExcludedIds(prev => new Set([...prev].filter(id => !under(id))));
       return;
     }
     // (Re)ticking means "everything in it": earlier exclusions under it lapse.
-    const loaded = [...idFolderRef.current].filter(([, folder]) => isCovered(folder, [folderPath])).map(([id]) => id);
+    const loaded = [...knownFolders].filter(([, folder]) => isCovered(folder, [folderPath])).map(([id]) => id);
     setSelectedItems(prev => new Set([...prev, ...loaded]));
     setFolderExcludedIds(prev => new Set([...prev].filter(id => !under(id))));
-  }, []);
+  }, [knownFolders]);
 
   const switchMailbox = useCallback((archive: boolean, path: string) => {
-    pendingFolder.current = { archive, path };
+    setPendingFolder({ archive, path });
     setRecoveryItems([]);
     setSelectedItems(new Set());
     setArchiveFolder(null);
@@ -8008,20 +7828,26 @@ export default function Recovery() {
 
   // SharePoint site / group Files: the view pages one folder at a time and reports what it loaded.
   const siteTickRef = useRef({ ticked: siteFolderSelected, excluded: folderExcludedIds });
-  siteTickRef.current = { ticked: siteFolderSelected, excluded: folderExcludedIds };
+  React.useLayoutEffect(() => {
+    siteTickRef.current = { ticked: siteFolderSelected, excluded: folderExcludedIds };
+  }, [siteFolderSelected, folderExcludedIds]);
   const onSiteRows = useCallback((rows: Array<{ id: string; folderPath?: string | null }>) => {
-    for (const r of rows) idFolderRef.current.set(r.id, r.folderPath || '');
+    setKnownFolders(previous => {
+      const next = new Map(previous);
+      for (const r of rows) next.set(r.id, r.folderPath || '');
+      return next;
+    });
     const { ticked, excluded } = siteTickRef.current;
     const add = rows.filter(r => isCovered(r.folderPath || '', ticked) && !excluded.has(r.id)).map(r => r.id);
     if (add.length) setSelectedItems(prev => new Set([...prev, ...add]));
   }, []);
-  const siteSelection = useMemo<SiteSelection>(() => ({
+  const siteSelection: SiteSelection = {
     ticked: siteFolderSelected,
     checkFolder,
     onTick: (path: string) => toggleFolderTick(path, siteFolderSelected, setSiteFolderSelected),
     onRows: onSiteRows,
     onFolders: setSiteFolders,
-  }), [siteFolderSelected, checkFolder, toggleFolderTick, onSiteRows]);
+  };
   // Its "clear" (drill in / out) also drops the folder ticks.
   const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
     setSelectedItems(checked ? new Set(ids) : new Set());
@@ -8679,7 +8505,7 @@ export default function Recovery() {
                 const actionLabel = loadedOnly ? 'Select loaded items'
                   : chat ? 'Select entire conversation' : namedFolder ? 'Select entire folder' : 'Select all items';
                 // Of the selection, how much is in the open folder: the rest was picked in other folders.
-                const inView = (id: string) => idFolderRef.current.get(id) === viewFolder;
+                const inView = (id: string) => knownFolders.get(id) === viewFolder;
                 const hereCount = itemSearch || chatWhole || !viewFolder || viewFolder === 'all' ? undefined
                   : isCovered(viewFolder, tickedFolders) ? itemCount - selectionScope.excludedItemIds.filter(inView).length
                   : [...selectedItems].filter(inView).length;

@@ -1,6 +1,6 @@
 import { parseAsUtc } from '../utils/datetime';
 import { pointLabel } from '../utils/recoveryPoint';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { SnapshotItem } from '../services/snapshot';
 import './RecoveryToolbar.css';
 
@@ -194,12 +194,11 @@ export default function RecoveryToolbar({
   // SharePoint don't flow through the M365 content-snapshot resolver),
   // default to the newest COMPLETED snapshot so Download / Recover are
   // enabled from the first render.
+  const newestId = completed[0]?.id;
+  const selectDefault = useEffectEvent((id: string) => onSelectSnapshot(id));
   useEffect(() => {
-    if (!selectedSnapshotId && completed.length > 0) {
-      onSelectSnapshot(completed[0].id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSnapshotId, completed.length > 0 ? completed[0].id : '']);
+    if (!selectedSnapshotId && newestId) selectDefault(newestId);
+  }, [selectedSnapshotId, newestId]);
 
   const hasSnapshot = !!selectedSnapshotId;
   // Download is gated on selection by default — the user has to tick

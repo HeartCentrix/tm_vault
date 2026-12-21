@@ -26,26 +26,32 @@ const OPERATORS: Array<ResourceGroupRule['operator']> = [
   'STARTS_WITH', 'ENDS_WITH', 'IN',
 ];
 
-export default function ResourceGroupManager({ tenantId, policies }: Props) {
+export default function ResourceGroupManager(props: Props) {
+  return <TenantGroups key={props.tenantId} {...props} />;
+}
+
+function TenantGroups({ tenantId, policies }: Props) {
   const [groups, setGroups] = useState<ResourceGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<ResourceGroup | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function reload() {
-    setLoading(true);
-    try {
-      const data = await listResourceGroups(tenantId);
-      setGroups(data);
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => { reload(); }, [tenantId]);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    listResourceGroups(tenantId)
+      .then(data => {
+        if (!active) return;
+        setGroups(data);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [tenantId, revision]);
 
   async function handleDelete(g: ResourceGroup) {
     if (!confirm(`Delete group "${g.name}"? Resources stay; only the rule and its policy attachments are removed.`)) return;
@@ -111,7 +117,7 @@ export default function ResourceGroupManager({ tenantId, policies }: Props) {
           policies={policies}
           existing={editing}
           onClose={() => { setShowCreate(false); setEditing(null); }}
-          onSaved={() => { setShowCreate(false); setEditing(null); reload(); }}
+          onSaved={() => { setShowCreate(false); setEditing(null); setLoading(true); setRevision(v => v + 1); }}
         />
       )}
     </div>

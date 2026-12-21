@@ -121,23 +121,18 @@ export default function GlobalSearch() {
 
   // Fetch ENTRA_GROUP resources for scope dropdown (M365 only)
   useEffect(() => {
-    if (!isAzure && tenantId && scopeDropdownOpen) {
-      fetchScopeResources();
-    }
+    if (isAzure || !tenantId || !scopeDropdownOpen) return;
+    let active = true;
+    getResources(tenantId, 'entra-groups', 1, 50, undefined, undefined, undefined, 'm365')
+      .then(response => { if (active) setScopeResources(response.items); })
+      .catch(err => {
+        if (!active) return;
+        setScopeResources([]);
+        console.error('Failed to fetch scope resources:', err);
+      })
+      .finally(() => { if (active) setScopeLoading(false); });
+    return () => { active = false; };
   }, [scopeDropdownOpen, tenantId, isAzure]);
-
-  const fetchScopeResources = async () => {
-    if (!tenantId) return;
-    setScopeLoading(true);
-    try {
-      const response = await getResources(tenantId, 'entra-groups', 1, 50, undefined, undefined, undefined, 'm365');
-      setScopeResources(response.items);
-    } catch (err) {
-      console.error('Failed to fetch scope resources:', err);
-    } finally {
-      setScopeLoading(false);
-    }
-  };
 
   // Close dropdowns when clicking outside
   useEffect(() => {
@@ -304,7 +299,10 @@ export default function GlobalSearch() {
               <span className="control-label">Scope:</span>
               <button 
                 className="control-dropdown"
-                onClick={() => setScopeDropdownOpen(!scopeDropdownOpen)}
+                onClick={() => {
+                  setScopeLoading(!scopeDropdownOpen);
+                  setScopeDropdownOpen(!scopeDropdownOpen);
+                }}
               >
                 {selectedScope === 'all' 
                   ? 'All resources' 

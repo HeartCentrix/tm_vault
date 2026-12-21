@@ -5,6 +5,21 @@ import type { WebhookConfig } from '../services/reports';
 import { getAppSettings, updateAppSettings } from '../services/appSettings';
 import './Configuration.css';
 
+const buildPayload = (v: {
+  enabled: boolean; schedule_type: string; send_empty_report: boolean;
+  empty_message: string; send_detailed_report: boolean;
+  email_recipients: string[]; slack_webhooks: WebhookConfig[]; teams_webhooks: WebhookConfig[];
+}) => ({
+  enabled: v.enabled,
+  schedule_type: v.schedule_type,
+  send_empty_report: v.send_empty_report,
+  empty_message: v.empty_message,
+  send_detailed_report: v.send_detailed_report,
+  email_recipients: v.email_recipients,
+  slack_webhooks: v.slack_webhooks,
+  teams_webhooks: v.teams_webhooks,
+});
+
 export default function Configuration() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,7 +44,7 @@ export default function Configuration() {
   // Notification endpoints
   const [emailRecipients, setEmailRecipients] = useState<string[]>([]);
   const [newEmail, setNewEmail] = useState('');
-  
+
   const [slackWebhooks, setSlackWebhooks] = useState<WebhookConfig[]>([]);
   const [teamsWebhooks, setTeamsWebhooks] = useState<WebhookConfig[]>([]);
 
@@ -37,26 +52,6 @@ export default function Configuration() {
   // Prevents the silent-loss trap where "+ Add" stages a change locally but the
   // user navigates away before clicking Save.
   const [savedSnapshot, setSavedSnapshot] = useState('');
-
-  // Load configuration on mount
-  useEffect(() => {
-    loadConfiguration();
-  }, []);
-
-  const buildPayload = (v: {
-    enabled: boolean; schedule_type: string; send_empty_report: boolean;
-    empty_message: string; send_detailed_report: boolean;
-    email_recipients: string[]; slack_webhooks: WebhookConfig[]; teams_webhooks: WebhookConfig[];
-  }) => ({
-    enabled: v.enabled,
-    schedule_type: v.schedule_type,
-    send_empty_report: v.send_empty_report,
-    empty_message: v.empty_message,
-    send_detailed_report: v.send_detailed_report,
-    email_recipients: v.email_recipients,
-    slack_webhooks: v.slack_webhooks,
-    teams_webhooks: v.teams_webhooks,
-  });
 
   const currentPayload = () => buildPayload({
     enabled: reportsEnabled, schedule_type: schedule, send_empty_report: sendEmptyReport,
@@ -74,47 +69,53 @@ export default function Configuration() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  const loadConfiguration = async () => {
-    try {
-      setLoading(true);
-      const [config, appSettings] = await Promise.all([
-        reportService.getConfig(),
-        getAppSettings().catch(() => null),
-      ]);
-      
-      const resolved = {
-        enabled: config.enabled,
-        schedule_type: config.schedule_type,
-        send_empty_report: config.send_empty_report,
-        empty_message: config.empty_message || 'No updates. No backups occurred.',
-        send_detailed_report: config.send_detailed_report ?? false,
-        email_recipients: config.email_recipients || [],
-        slack_webhooks: config.slack_webhooks || [],
-        teams_webhooks: config.teams_webhooks || [],
-      };
-      setReportsEnabled(resolved.enabled);
-      setSchedule(resolved.schedule_type);
-      setSendEmptyReport(resolved.send_empty_report);
-      setEmptyMessage(resolved.empty_message);
-      setSendDetailedReport(resolved.send_detailed_report);
-      setEmailRecipients(resolved.email_recipients);
-      setSlackWebhooks(resolved.slack_webhooks);
-      setTeamsWebhooks(resolved.teams_webhooks);
-      setSavedSnapshot(JSON.stringify(buildPayload(resolved)));
+  useEffect(() => {
+    let active = true;
+    async function loadConfiguration() {
+      try {
+        const [config, appSettings] = await Promise.all([
+          reportService.getConfig(),
+          getAppSettings().catch(() => null),
+        ]);
 
-      if (appSettings) {
-        setDiscoveryTime(appSettings.discovery_time);
-        setTimezone(appSettings.timezone);
-        if (typeof appSettings.job_retry_max === 'number') setJobRetryMax(appSettings.job_retry_max);
-        if (typeof appSettings.job_retry_delay_minutes === 'number') setJobRetryDelay(appSettings.job_retry_delay_minutes);
+        if (!active) return;
+        const resolved = {
+          enabled: config.enabled,
+          schedule_type: config.schedule_type,
+          send_empty_report: config.send_empty_report,
+          empty_message: config.empty_message || 'No updates. No backups occurred.',
+          send_detailed_report: config.send_detailed_report ?? false,
+          email_recipients: config.email_recipients || [],
+          slack_webhooks: config.slack_webhooks || [],
+          teams_webhooks: config.teams_webhooks || [],
+        };
+        setReportsEnabled(resolved.enabled);
+        setSchedule(resolved.schedule_type);
+        setSendEmptyReport(resolved.send_empty_report);
+        setEmptyMessage(resolved.empty_message);
+        setSendDetailedReport(resolved.send_detailed_report);
+        setEmailRecipients(resolved.email_recipients);
+        setSlackWebhooks(resolved.slack_webhooks);
+        setTeamsWebhooks(resolved.teams_webhooks);
+        setSavedSnapshot(JSON.stringify(buildPayload(resolved)));
+
+        if (appSettings) {
+          setDiscoveryTime(appSettings.discovery_time);
+          setTimezone(appSettings.timezone);
+          if (typeof appSettings.job_retry_max === 'number') setJobRetryMax(appSettings.job_retry_max);
+          if (typeof appSettings.job_retry_delay_minutes === 'number') setJobRetryDelay(appSettings.job_retry_delay_minutes);
+        }
+      } catch (error) {
+        if (!active) return;
+        console.error('Failed to load configuration:', error);
+        setMessage({ type: 'error', text: 'Failed to load configuration' });
+      } finally {
+        if (active) setLoading(false);
       }
-    } catch (error) {
-      console.error('Failed to load configuration:', error);
-      setMessage({ type: 'error', text: 'Failed to load configuration' });
-    } finally {
-      setLoading(false);
     }
-  };
+    void loadConfiguration();
+    return () => { active = false; };
+  }, []);
 
   const handleSendReport = async () => {
     try {
