@@ -44,6 +44,12 @@ export function copyWorkProgress(item: ActivityItem) {
       message = 'Some backup content could not be captured';
     }
   }
+  // The batch API keeps the legacy Done + warnings wire format even
+  // when retention has already removed the individual snapshot rows.
+  if (item.operation === 'BACKUP' && status === 'Done' &&
+      ((item.warnings?.partial ?? 0) > 0 || (item.warnings?.failed ?? 0) > 0)) {
+    status = 'Partial';
+  }
   const rows = copy?.committed_rows;
   const recordLabel = rows === 1 ? 'record' : 'records';
   const records = message && rows != null && Number.isFinite(rows) && rows > 0

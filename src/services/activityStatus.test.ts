@@ -73,8 +73,18 @@ describe('shared activity status for Overview and Activity', () => {
     expect(result.items[0].status).toBe(status);
   });
 
+  it.each([{ partial: 1 }, { failed: 2 }])('shows a settled backup with %o as Partial', async warnings => {
+    const result = await load({ ...row, status: 'Done', counts: undefined, warnings });
+    expect(result.items[0].status).toBe('Partial');
+  });
+
+  it('keeps license-only skips informational', async () => {
+    const result = await load({ ...row, status: 'Done', counts: undefined, warnings: { skipped_no_license: 2 } });
+    expect(result.items[0].status).toBe('Done');
+  });
+
   it.each(['In Progress', 'Done', 'Warning', 'Partial'] as const)('preserves legacy %s without work summaries', async status => {
-    const result = await load({ ...row, status });
+    const result = await load({ ...row, status, counts: undefined, warnings: null });
     expect(result.items[0].status).toBe(status);
   });
 });
