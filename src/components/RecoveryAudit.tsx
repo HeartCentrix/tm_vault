@@ -1,34 +1,48 @@
 import type { AuditItem } from '../services/audit';
+import { recoveryActions } from '../services/recoveryActions';
 
-export const recoveryActions: Record<string, string> = {
-  RESTORE_TRIGGERED: 'Restore requested',
-  RESTORE_RUNNING: 'Restore started',
-  RESTORE_COMPLETED: 'Restore completed',
-  RESTORE_FAILED: 'Restore failed',
-  RESTORE_CANCELLED: 'Restore cancelled',
-  RESTORE_PROVIDER_FINISHED: 'Azure result after cancellation',
-};
+function count(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
+}
 
 export function RecoveryAudit({ event }: { event: AuditItem }) {
   if (!Object.hasOwn(recoveryActions, event.operation)) return null;
+  let details: Record<string, unknown> = {};
+  try {
+    details = JSON.parse(event.details || '{}') ?? {};
+  } catch {
+    // Historical records can contain free text.
+  }
+  const azure = Boolean(event.recoveryMode || event.object_type?.startsWith('AZURE_'));
+  const mode = typeof details.restore_type === 'string' ? details.restore_type.replaceAll('_', ' ') : undefined;
   const fields = [
     ['Outcome', event.outcome?.replaceAll('_', ' ')],
-    ['Recovery mode', event.recoveryMode],
+    ['Recovery mode', event.recoveryMode ?? mode],
     ['Job ID', event.jobId],
     ['Snapshot ID', event.snapshotId],
+    ['Destination resource ID', typeof details.destination_resource_id === 'string' && details.destination_resource_id],
+    ['Snapshots', count(details.snapshot_count)],
+    ['Selected folders', count(details.folder_count)],
+    ['Explicitly selected items', count(details.item_count)],
+    ['Restored', count(details.restored_count)],
+    ['Failed', count(details.failed_count)],
   ];
   return <>
     {fields.map(([label, value]) => value && (
-      <div className="compact-row" key={label}>
+      <div className="compact-row" key={String(label)}>
         <span className="compact-label">{label}</span>
         <span className="compact-value" style={{ overflowWrap: 'anywhere' }}>{value}</span>
       </div>
     ))}
     {event.operation === 'RESTORE_CANCELLED' && event.providerMayContinue && (
-      <p>TM Vault cancelled the job. The Azure operation may still be running.</p>
+      <p>{azure ? 'TM Vault cancelled the job. The Azure operation may still be running.'
+        : 'TM Vault cancelled the job. Check Microsoft 365 for changes already in progress.'}</p>
+    )}
+    {event.operation === 'RESTORE_FAILED' && details.stage === 'dispatch' && (
+      <p>TM Vault could not queue this recovery.</p>
     )}
     {event.operation === 'RESTORE_FAILED' && event.providerMayContinue && (
-      <p>The worker was interrupted. Verify the Azure operation before retrying.</p>
+      <p>The worker was interrupted. Verify the {azure ? 'Azure' : 'Microsoft 365'} operation before retrying.</p>
     )}
     {event.operation === 'RESTORE_PROVIDER_FINISHED' && (
       <p>{event.outcome === 'CANCELLED'

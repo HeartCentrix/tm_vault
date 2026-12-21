@@ -1,7 +1,8 @@
+import { recoveryActions } from '../services/recoveryActions';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { getAuditDetails, getAudits } from '../services/audit';
-import { RecoveryAudit, recoveryActions } from './RecoveryAudit';
+import { RecoveryAudit } from './RecoveryAudit';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,4 +31,26 @@ it('leaves unrelated audit entries unchanged', () => {
   expect(renderToStaticMarkup(<RecoveryAudit event={{
     id: '1', operation: 'LOGIN_SUCCESS', date: '', actor: 'USER', object: '',
   }} />)).toBe('');
+});
+
+it.each(['RESTORE_COMPLETED', 'RESTORE_FAILED', 'RESTORE_CANCELLED'])('shows Microsoft 365 scope for %s', async action => {
+  const event = {
+    id: 'e1', action, resource_type: 'USER_ONEDRIVE', job_id: 'job-1', snapshot_id: 'point-1',
+    actor_email: 'operator@example.invalid',
+    outcome: action === 'RESTORE_COMPLETED' ? 'PARTIAL' : action === 'RESTORE_FAILED' ? 'FAILURE' : 'CANCELLED',
+    details: { restore_type: 'CROSS_USER', destination_resource_id: 'drive-2', snapshot_count: 2,
+      item_count: 0, folder_count: 3, error: 'private',
+      ...(action === 'RESTORE_CANCELLED' ? { provider_may_continue: true }
+        : action === 'RESTORE_FAILED' ? { stage: 'dispatch' } : { restored_count: 12, failed_count: 1 }) },
+  };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(event)));
+  const detail = await getAuditDetails('e1');
+  expect(detail.actor_email).toEqual(event.actor_email);
+  const html = renderToStaticMarkup(<RecoveryAudit event={detail} />);
+  for (const value of ['job-1', 'point-1', 'drive-2', 'CROSS USER', '>0<', '>3<', '>2<', event.outcome])
+    expect(html).toContain(value);
+  expect(html).not.toMatch(/private|Azure/);
+  if (action === 'RESTORE_CANCELLED') expect(html).toContain('Check Microsoft 365');
+  if (action === 'RESTORE_FAILED') expect(html).toContain('could not queue');
+  if (action === 'RESTORE_COMPLETED') expect(html).toMatch(/Restored.*>12<.*Failed.*>1</);
 });
