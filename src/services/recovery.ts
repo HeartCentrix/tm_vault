@@ -187,25 +187,6 @@ export const RecoveryService = {
     }
     return res.json();
   },
-
-  /**
-   * Search across all snapshots for a resource
-   */
-  async search(
-    resourceId: string,
-    query: string,
-    contentType?: string,
-    page = 1,
-    size = 50
-  ): Promise<RecoveryItemListResponse> {
-    let url = `${API.SEARCH.SEARCH}?query=${encodeURIComponent(query)}&resourceId=${resourceId}&page=${page}&size=${size}`;
-    if (contentType) url += `&contentType=${contentType}`;
-
-    const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw await apiError(res, 'Failed to search');
-    return res.json();
-  },
-
   async triggerChatExport(req: {
     resourceId: string;
     snapshotIds: string[];

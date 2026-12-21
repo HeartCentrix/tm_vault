@@ -15,7 +15,7 @@ function visit(key) {
 }
 visit('index.html');
 const routes = [
-  'Activity', 'Configuration', 'Docs', 'GlobalSearch', 'Health', 'Overview',
+  'Activity', 'Configuration', 'Docs', 'Health', 'Overview',
   'Protection', 'Recovery', 'Settings', 'SettingsStorage/index', 'Tenants',
 ];
 for (const page of routes) {

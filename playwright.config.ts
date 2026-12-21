@@ -8,7 +8,7 @@ export default defineConfig({
   testMatch: [
     'accessibility', 'activity-polling', 'callbacks', 'chat-export', 'chat-presentation',
     'dashboard-size', 'download', 'notifications', 'protection-assignments', 'recovery-row',
-    'responsive', 'secret-deletion', 'theme',
+    'responsive', 'search-redirect', 'secret-deletion', 'theme',
   ].map(name => `**/${name}.spec.ts`),
   workers: 2,
   forbidOnly: true,

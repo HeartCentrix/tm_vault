@@ -19,7 +19,6 @@ const Recovery = lazy(() => import('./pages/Recovery'));
 const Activity = lazy(() => import('./pages/Activity'));
 const Settings = lazy(() => import('./pages/Settings'));
 const SettingsStoragePage = lazy(() => import('./pages/SettingsStorage'));
-const GlobalSearch = lazy(() => import('./pages/GlobalSearch'));
 const Configuration = lazy(() => import('./pages/Configuration'));
 const Health = lazy(() => import('./pages/Health'));
 const Docs = lazy(() => import('./pages/Docs'));
@@ -141,7 +140,7 @@ export default function App() {
             path="/tenants/:tenantId/:serviceType/global-search"
             element={
               <ProtectedRoute>
-                <GlobalSearch />
+                <Navigate to="../protection/recovery" relative="path" replace />
               </ProtectedRoute>
             }
           />

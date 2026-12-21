@@ -754,11 +754,6 @@ export function ServicesSection() {
             <td>Scheduled reports — config, history, multi-channel delivery.</td>
           </tr>
           <tr>
-            <td><code>search-service</code></td>
-            <td>465</td>
-            <td>Full-text search across mail/files/chats/calendar.</td>
-          </tr>
-          <tr>
             <td><code>alert-service</code></td>
             <td>271</td>
             <td>Alert listing, ack, resolve. SLA-miss + backup-failure signals.</td>
@@ -938,19 +933,6 @@ export function ServicesSection() {
         <li><strong>Endpoints (8):</strong> config CRUD, history listing, manual send / test send.</li>
         <li><strong>Tables:</strong> <code>report_configs</code>, <code>report_history</code>.</li>
         <li><strong>External:</strong> SMTP for email; webhook URLs for Slack / Teams.</li>
-      </ul>
-
-      <h5>search-service</h5>
-      <p>
-        Full-text search across backed-up mail bodies, OneDrive file
-        names + content, chat messages, calendar events. Powers the
-        Global Search page. Currently uses Postgres FTS;{' '}
-        <code>ELASTICSEARCH_ENABLED</code> is hardcoded <code>False</code>{' '}
-        in <code>shared/config.py</code>.
-      </p>
-      <ul>
-        <li><strong>Endpoints (4):</strong> <code>POST /search</code> (workload-scoped), workload type list, plus health.</li>
-        <li><strong>Tables:</strong> <code>snapshot_items</code> with GIN index on extracted text.</li>
       </ul>
 
       <h5>alert-service</h5>
@@ -1813,7 +1795,7 @@ export function FrontendSection() {
           <tr><td><code>/tenants/:tenantId/:serviceType/protection</code></td><td>Resource list, SLA assignment, trigger backup</td></tr>
           <tr><td><code>/tenants/:tenantId/:serviceType/protection/recovery</code></td><td>Item-level recovery browser</td></tr>
           <tr><td><code>/tenants/:tenantId/:serviceType/protection/settings</code></td><td>Per-tenant SLA / consent / secrets</td></tr>
-          <tr><td><code>/tenants/:tenantId/:serviceType/global-search</code></td><td>Full-text search across workloads</td></tr>
+          <tr><td><code>/tenants/:tenantId/:serviceType/global-search</code></td><td>Legacy bookmark redirects to tenant Recovery</td></tr>
           <tr><td><code>/activity</code></td><td>Tasks / Audit / Risk Signals tabs</td></tr>
           <tr><td><code>/settings/storage</code></td><td>Storage backend configuration</td></tr>
           <tr><td><code>/configuration</code></td><td>Reports, webhooks, notifications</td></tr>
@@ -1829,12 +1811,11 @@ export function FrontendSection() {
           <tr><td><code>datasource.ts</code></td><td><code>GET /tenants</code> (in-memory cache, stale-404 refresh)</td></tr>
           <tr><td><code>activity.ts</code></td><td><code>GET /activity</code>, <code>POST /activity/{`{jobId}`}/cancel</code>, <code>GET /activity/csv</code></td></tr>
           <tr><td><code>audit.ts</code></td><td><code>GET /audit</code>, <code>GET /audit/{`{id}`}</code>, <code>GET /audit/risk-signals</code></td></tr>
-          <tr><td><code>recovery.ts</code></td><td><code>GET /recovery</code>, <code>POST /recovery/search</code></td></tr>
+          <tr><td><code>recovery.ts</code></td><td>Scoped snapshot browsing and recovery actions</td></tr>
           <tr><td><code>snapshot.ts</code></td><td><code>GET /snapshots</code>, <code>GET /snapshots/{`{id}`}/content</code>, <code>GET /snapshots/{`{id}`}/size</code></td></tr>
           <tr><td><code>restore.ts</code></td><td><code>POST /restore</code> (with format, destination, scope)</td></tr>
           <tr><td><code>resource.ts</code></td><td><code>GET /resources</code>, <code>POST /resources/{`{id}`}/policy/{`{policyId}`}</code>, <code>POST /resources/{`{id}`}/backup</code></td></tr>
           <tr><td><code>sla.ts</code></td><td>SLA policy CRUD</td></tr>
-          <tr><td><code>search.ts</code></td><td><code>POST /search?q=…</code></td></tr>
           <tr><td><code>reports.ts</code></td><td>Report config + send</td></tr>
           <tr><td><code>tenant-info.ts</code></td><td><code>GET /tenants/{`{id}`}/info</code>, <code>GET /tenants/{`{id}`}/usage-report</code></td></tr>
           <tr><td><code>navState.ts</code></td><td>localStorage-only nav restoration (tenantId / serviceType / subRoute)</td></tr>
@@ -2017,7 +1998,6 @@ export function DeploymentSection() {
           <tr><td><code>audit_service</code></td><td>HTTP + RMQ consumer</td><td><code>services/audit-service/</code></td></tr>
           <tr><td><code>dashboard_service</code></td><td>HTTP</td><td><code>services/dashboard-service/</code></td></tr>
           <tr><td><code>report_service</code></td><td>HTTP</td><td><code>services/report-service/</code></td></tr>
-          <tr><td><code>search_service</code></td><td>HTTP</td><td><code>services/search-service/</code></td></tr>
           <tr><td><code>alert_service</code></td><td>HTTP</td><td><code>services/alert-service/</code></td></tr>
           <tr><td><code>graph_proxy</code></td><td>HTTP</td><td><code>services/graph-proxy/</code></td></tr>
           <tr><td><code>delta_token</code></td><td>HTTP</td><td><code>services/delta-token/</code></td></tr>

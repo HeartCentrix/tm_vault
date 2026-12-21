@@ -606,37 +606,9 @@ None directly.
 
 ---
 
-## search-service
+## Scoped search
 
-### Purpose
-Full-text search across `snapshot_items` for emails, files, Teams messages, Entra ID metadata. Backed by Postgres GIN indexes on JSONB metadata and a `tsvector` `search_vector` column populated by an explicit reindex endpoint. Port 8013. See `search-service/main.py:1-9`.
-
-### Endpoints
-- `GET /health` (`:75`)
-- `GET /api/v1/search?q=…` (`:80`) — paginated, filtered search.
-- `GET /api/v1/search/suggestions?q=…` (`:190`) — top item-name matches.
-- `POST /api/v1/search/reindex` (`:220`) — rebuild `search_vector` for snapshot IDs.
-
-### Features
-- Workload-type map (`workload_map`, `:118`): exchange/onedrive/sharepoint/teams/entra → item_type sets.
-- Filters: `tenantId`, `workloadType`, `itemType`, `dateFrom`, `dateTo`.
-- AND-of-OR text-search filters across `name` and JSONB-text (`:376`).
-- `build_search_text` extracts workload-specific fields (subject/body/sender/recipients for EMAIL; body for TEAMS_MESSAGE; description for files; displayName/mail/jobTitle/department for ENTRA_*).
-- HTML stripping + whitespace normalization on indexed text.
-- `TEAMS_CHAT_MESSAGE` items hydrate body from `chat_thread_messages` table when `extra_data` is empty (Level 2 refactor compatibility, `:257-287`).
-
-### Env vars referenced
-None.
-
-### External deps
-- DB tables: `snapshot_items`, `snapshots`, `resources`, `tenants`, `chat_thread_messages`, `chat_threads`.
-- Postgres GIN extension implicit via `CREATE INDEX IF NOT EXISTS`.
-
-### Notable patterns
-- Indexes created idempotently in startup `create_search_index` (`:46`).
-- Best-effort indexer: per-item exception is logged and skipped (`:300`).
-- Preview/snippet construction per workload type (`build_preview`, `:438`).
-- Search results join 4 tables (item → snapshot → resource → tenant) for source attribution.
+Search resources through `GET /api/v1/resources/search`. Recovery uses snapshot endpoints scoped to the selected resource or point. The gateway has no global search endpoint.
 
 ---
 
@@ -817,7 +789,6 @@ None directly.
 | progress-tracker | 6 |
 | report-service | 8 |
 | resource-service | 31 |
-| search-service | 4 |
 | snapshot-service | 32 |
 | storage_toggle_worker | 0 (worker) |
 | tenant-service | 26 |
