@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import NotFound from './pages/NotFound';
 import Layout from './components/Layout';
 import Signin from './pages/Signin';
@@ -8,20 +8,32 @@ import AuthCallback from './pages/AuthCallback';
 import DatasourceCallback from './pages/DatasourceCallback';
 import AzureDatasourceCallback from './pages/AzureDatasourceCallback';
 import PowerBICallback from './pages/PowerBICallback';
-import Tenants from './pages/Tenants';
-import Overview from './pages/Overview';
-import Protection from './pages/Protection';
 import Recovery from './pages/Recovery';
-import Activity from './pages/Activity';
-import Settings from './pages/Settings';
-import SettingsStoragePage from './pages/SettingsStorage';
 import ErrorBoundary from './components/ErrorBoundary';
-import GlobalSearch from './pages/GlobalSearch';
-import Configuration from './pages/Configuration';
-import Health from './pages/Health';
-import Docs from './pages/Docs';
 import GlobalTooltip from './components/GlobalTooltip';
 import { ExportToasts } from './components/ExportToasts';
+
+const Tenants = lazy(() => import('./pages/Tenants'));
+const Overview = lazy(() => import('./pages/Overview'));
+const Protection = lazy(() => import('./pages/Protection'));
+const Activity = lazy(() => import('./pages/Activity'));
+const Settings = lazy(() => import('./pages/Settings'));
+const SettingsStoragePage = lazy(() => import('./pages/SettingsStorage'));
+const GlobalSearch = lazy(() => import('./pages/GlobalSearch'));
+const Configuration = lazy(() => import('./pages/Configuration'));
+const Health = lazy(() => import('./pages/Health'));
+const Docs = lazy(() => import('./pages/Docs'));
+
+function PageBoundary({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return (
+    <ErrorBoundary key={pathname}>
+      <Suspense fallback={<div className="loading-container" role="status">Loading page…</div>}>
+        {children}
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
 
 // The access token lives in an HttpOnly cookie that JS can't read (so XSS
 // can't exfiltrate it). Use the non-credential `user` breadcrumb as a UX
@@ -42,7 +54,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (!isAuthenticated()) {
     return <Navigate to="/signin" replace />;
   }
-  return <>{children}</>;
+  return <PageBoundary>{children}</PageBoundary>;
 }
 
 export default function App() {
@@ -81,7 +93,7 @@ export default function App() {
         {/* Docs is public — reachable from the signin page and from the
          * in-app footer link. It has its own sidebar/chrome and does not
          * depend on auth state. */}
-        <Route path="/docs" element={<Docs />} />
+        <Route path="/docs" element={<PageBoundary><Docs /></PageBoundary>} />
 
         {/* Protected routes with layout */}
         <Route path="/" element={<Layout />}>

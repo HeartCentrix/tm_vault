@@ -33,6 +33,7 @@ jobs:
       - run: npm test
       - run: npm run test:auth
       - run: npm run test:regressions
-      - run: npm run build
+      - run: npm run build -- --manifest
+      - run: node scripts/check-route-bundles.mjs
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
