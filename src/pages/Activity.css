@@ -1158,6 +1158,12 @@
   flex-wrap: wrap;
 }
 
+.activity-row-details > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .activity-row-warning-chip {
   display: inline-block;
   padding: 2px 8px;

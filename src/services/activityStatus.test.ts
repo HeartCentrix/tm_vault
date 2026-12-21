@@ -127,3 +127,16 @@ it('explains how to retry an oversized Activity CSV', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 422 })));
   await expect(downloadActivityCSV()).rejects.toThrow('Narrow the date range');
 });
+
+it.each(['provider', 'copy'])('keeps the partial cause through service and table rendering for %s failures', async source => {
+  const result = await load({ ...row, status: 'Partial', details: 'Calendar capture incomplete',
+    ...(source === 'provider' ? { provider_work: { state: 'INCOMPLETE' } } : { copy_work: { state: 'FAILED' } }) });
+  const html = renderToStaticMarkup(createElement('table', null,
+    createElement('tbody', null, createElement(ActivityRow, {
+      item: result.items[0], displayedProgressPct: 100,
+      formatDate: value => value, renderStatusIcon: status => createElement('span', null, status),
+    }))));
+  expect(html.match(/Calendar capture incomplete/g)).toHaveLength(1);
+  expect(html.match(source === 'provider' ? /Some backup content could not be captured/g : /Backup records are incomplete/g))
+    .toHaveLength(1);
+});
