@@ -515,3 +515,51 @@ test('scoped search sends SharePoint queries to the open folder and keeps loaded
   expect(restore()?.folderPaths).toBeUndefined();
   expect(requests.some(r => r.path.endsWith('/mail'))).toBe(false);
 });
+
+test('pagination retries the same failed page without losing checked messages', async ({ page }) => {
+  await fixture(page, { holdOlder: Promise.resolve() });
+  const pages: string[] = [];
+  await page.route('**/snapshots/*/chats?*', route => {
+    const number = new URL(route.request().url()).searchParams.get('page')!;
+    if (number === '1') return route.fallback();
+    pages.push(number);
+    return pages.length === 1 ? route.fulfill({ status: 503, json: {} }) : route.fallback();
+  });
+  await page.goto(routePath);
+  const rows = page.locator('.chat-item-row input[type=checkbox]');
+  const retry = page.getByRole('button', { name: 'Retry loading more' });
+  await expect(retry).toBeVisible({ timeout: 5000 });
+  await rows.first().check();
+  await retry.click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.last()).toBeChecked();
+  await expect(retry).toHaveCount(0);
+  expect(pages).toEqual(['2', '2']);
+});
+
+test('pagination coalesces a scroll burst into one mail page request', async ({ page }) => {
+  await mailboxFixture(page);
+  const pages: number[] = [];
+  await page.route('**/snapshots/*/mail?*', route => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page') || 1);
+    pages.push(number);
+    const content = Array.from({ length: 50 }, (_, index) => {
+      const subject = 'Page ' + number + ' row ' + index;
+      return { id: subject, name: subject, snapshotId: snapshot, folderPath: '/Inbox',
+        itemType: 'EMAIL', metadata: { raw: { subject } } };
+    });
+    return route.fulfill({ json: { content, totalElements: 150, totalPages: 3 } });
+  });
+  await page.locator('.recovery-toolbar-search-input').fill('Page');
+  const rows = page.locator('.email-item-subject');
+  await expect(rows).toHaveCount(50);
+  for (const number of [2, 3]) {
+    await page.locator('.item-list').evaluate(el => {
+      el.scrollTop = el.scrollHeight;
+      for (let i = 0; i < 5; i++) el.dispatchEvent(new Event('scroll'));
+    });
+    await expect(rows).toHaveCount(50 * number);
+    await expect(rows.last()).toHaveText('Page ' + number + ' row 49');
+  }
+  expect(pages).toEqual([1, 2, 3]);
+});

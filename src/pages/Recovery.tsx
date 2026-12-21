@@ -7062,7 +7062,23 @@ export default function Recovery() {
   // is bumped on every fresh load so late-arriving responses for a stale
   // filter/tab can be ignored. `itemListRef` is the scrolling container.
   const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [pagination, setPagination] = useState<{
+    page: number; status: 'ready' | 'loading' | 'failed'; key: number;
+  }>({ page: 1, status: 'ready', key: 0 });
+  const loadingMore = pagination.status === 'loading';
+  const requestNextPage = useCallback((after: number) => {
+    // A scroll burst and the automatic chat fill can target the same page.
+    setPagination(prev => prev.status === 'ready' && prev.page === after
+      ? { ...prev, page: after + 1, status: 'loading' } : prev);
+  }, []);
+  const pageRetry = pagination.status === 'failed' && (
+    <div className="item-list-loading-more" role="alert">
+      Could not load more items.
+      <button type="button" onClick={() => setPagination(prev =>
+        prev.status === 'failed' ? { ...prev, status: 'loading' } : prev
+      )}>Retry loading more</button>
+    </div>
+  );
   const requestKeyRef = useRef(0);
   // Separate from requestKeyRef so folder + items requests can invalidate
   // independently — a late folders response should never clobber when the
@@ -7108,12 +7124,6 @@ export default function Recovery() {
   const [itemLoadError, setItemLoadError] = useState<string | null>(null);
   const [itemRetry, setItemRetry] = useState(0);
   const [itemCount, setItemCount] = useState(0);
-  const [itemPage, setItemPage] = useState(1);
-  // Total page count is still tracked for the hasMore gate (`itemPage <
-  // totalPages` in the append effect). Value is read via the state callback
-  // inside the append effect rather than via the raw state getter, but we
-  // keep the setter so the fresh-load can store it.
-  const [, setItemTotalPages] = useState(1);
   const [selectedItem, setSelectedItem] = useState<RecoveryItem | null>(null);
   const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
   // Whole-conversation selection is independent of its captured display name.
@@ -7360,8 +7370,7 @@ export default function Recovery() {
     // Retire its progress indicator at the same time as the request.
     function startView() {
       setItemLoadError(null);
-      setLoadingMore(false);
-      setItemPage(1);
+      setPagination({ page: 1, status: 'ready', key: requestKeyRef.current + 1 });
       chatsAutoScrolledRef.current = '';
       return ++requestKeyRef.current;
     }
@@ -7370,7 +7379,6 @@ export default function Recovery() {
       lastItemsViewKeyRef.current = '';
       setRecoveryItems([]);
       setItemCount(0);
-      setItemTotalPages(1);
       setHasMore(false);
       setItemsLoading(waiting);
     }
@@ -7488,7 +7496,6 @@ export default function Recovery() {
       if (cached) {
         setRecoveryItems(cached.items);
         setItemCount(cached.total);
-        setItemTotalPages(cached.totalPages);
         setHasMore(!oneDriveRecent && 1 < cached.totalPages);
         setItemsLoading(false);
         if (isChats) {
@@ -7502,7 +7509,7 @@ export default function Recovery() {
             chatsAutoScrolledRef.current = `${selectedSnapshotId}|${activeContentType}`;
             if (el && cached.totalPages > 1 &&
               el.scrollHeight <= el.clientHeight + 200) {
-              setItemPage(p => Math.max(p, 2));
+              requestNextPage(1);
             }
           });
         } else if (itemListRef.current) {
@@ -7554,12 +7561,10 @@ export default function Recovery() {
           // yanking scroll mid-read would be worse than a no-op.
           setRecoveryItems(prev => (prev === cached.items ? content : prev));
           setItemCount(data.totalElements);
-          setItemTotalPages(data.totalPages || 1);
           return;
         }
         setRecoveryItems(content);
         setItemCount(data.totalElements);
-        setItemTotalPages(data.totalPages || 1);
         // Recent is deliberately a single bounded page — never arm the
         // infinite scroll there or it walks the whole drive again.
         setHasMore(!oneDriveRecent && 1 < (data.totalPages || 1));
@@ -7583,7 +7588,7 @@ export default function Recovery() {
             // messages keep loading until the viewport actually fills.
             if (el && (data.totalPages || 1) > 1 &&
                 el.scrollHeight <= el.clientHeight + 200) {
-              setItemPage(p => Math.max(p, 2));
+              requestNextPage(1);
             }
           });
         }
@@ -7688,13 +7693,13 @@ export default function Recovery() {
   // messages go above), and preserve the user's scroll position so the
   // view doesn't yank when new rows appear at the top.
   useEffect(() => {
-    if (itemPage <= 1 || !selectedSnapshotId || !activeContentType) return;
+    if (!loadingMore || pagination.key !== requestKeyRef.current || !selectedSnapshotId || !activeContentType) return;
+    const itemPage = pagination.page;
     // Calendar tab runs its own fetch in CalendarMonthView; skip the
     // infinite-scroll page-append path here so we don't duplicate.
     if (activeContentType === 'calendar') return;
     const myKey = requestKeyRef.current;
     const isChats = activeContentType === 'chats';
-    setLoadingMore(true);
     // activeContentType is narrowed away from 'calendar' by the guard
     // above, so a fixed page size of 50 is correct here.
     const pageSize = 50;
@@ -7735,19 +7740,19 @@ export default function Recovery() {
             // and more pages exist — otherwise scroll-up can never fire.
             if (el2 && itemPage < (data.totalPages || 1) &&
                 el2.scrollHeight <= el2.clientHeight + 200) {
-              setItemPage(p => p + 1);
+              requestNextPage(itemPage);
             }
           });
         } else {
           setRecoveryItems(prev => [...prev, ...data.content]);
         }
         setHasMore(itemPage < (data.totalPages || 1));
+        setPagination({ ...pagination, status: 'ready' });
       })
-      .catch(console.error)
-      .finally(() => {
-        if (myKey === requestKeyRef.current) setLoadingMore(false);
+      .catch(() => {
+        if (myKey === requestKeyRef.current) setPagination({ ...pagination, status: 'failed' });
       });
-  }, [itemPage]);
+  }, [pagination]);
 
   // Infinite-scroll trigger. For non-chat tabs it fires near the BOTTOM of
   // the list (within 200px) so pagination feels truly end-of-page. For
@@ -7769,12 +7774,12 @@ export default function Recovery() {
       const marker = `${selectedSnapshotId}|${activeContentType}`;
       if (chatsAutoScrolledRef.current !== marker) return; // initial autoscroll hasn't run
       if (el.scrollHeight <= el.clientHeight + 200) return; // not scrollable yet
-      if (el.scrollTop <= 200) setItemPage(p => p + 1);
+      if (el.scrollTop <= 200) requestNextPage(pagination.page);
     } else {
       const remaining = el.scrollHeight - (el.scrollTop + el.clientHeight);
-      if (remaining <= 200) setItemPage(p => p + 1);
+      if (remaining <= 200) requestNextPage(pagination.page);
     }
-  }, [itemsLoading, loadingMore, hasMore, activeContentType, selectedSnapshotId]);
+  }, [itemsLoading, loadingMore, hasMore, activeContentType, selectedSnapshotId, pagination.page, requestNextPage]);
 
   // Clear preview + drop EVERY form of selection (item-level checkboxes
   // AND folder-level bulk-select) when the snapshot, tab, or active
@@ -8831,6 +8836,7 @@ export default function Recovery() {
                         scroll-anchor math in the page-append effect doesn't
                         need to compensate for the loader appearing/dis-
                         appearing — there's no layout shift. */}
+                {activeContentType === 'chats' && pageRetry}
                 {activeContentType === 'chats' && loadingMore && (
                   <div
                     className="item-list-loading-more item-list-loading-more--sticky"
@@ -8919,6 +8925,7 @@ export default function Recovery() {
                 {/* Bottom indicator — only for non-chat tabs, where new
                         pages append below the visible list. Chats render
                         their indicator at the top (above this block). */}
+                {activeContentType !== 'chats' && pageRetry}
                 {activeContentType !== 'chats' && loadingMore && (
                   <div className="item-list-loading-more">
                     <div className="spinner-sm" />
@@ -9087,6 +9094,7 @@ export default function Recovery() {
                       sort={oneDriveSort}
                       onSortChange={setOneDriveSort}
                     />
+                    {pageRetry}
                     {loadingMore && (
                       <div className="item-list-loading-more">
                         <div className="spinner-sm" />
