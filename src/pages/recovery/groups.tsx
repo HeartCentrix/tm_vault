@@ -1,3 +1,4 @@
+import { LoadingState } from '../../components/PageControls';
 import React, { useState, useMemo, useEffectEvent, useEffect } from 'react';
 import { RecoverySearch } from '../../hooks/useRecoverySearch';
 import { type SnapshotItem } from '../../services/snapshot';
@@ -258,7 +259,7 @@ export function GroupTeamsView({
         </div>
         <div className="panel-middle">
           {loading ? (
-            <div className="loading-container"><div className="spinner" /><p>Loading messages...</p></div>
+            <LoadingState message="Loading messages..." />
           ) : messagesInChannel.length === 0 ? (
             <div className="pbi-empty"><p>{query ? 'No matching messages in this channel.' : 'No messages in this channel.'}</p></div>
           ) : (
@@ -478,7 +479,7 @@ export function GroupTeamsView({
             </div>
             <div className="item-list">
               {loading ? (
-                <div className="loading-container"><div className="spinner" /><p>Loading items...</p></div>
+                <LoadingState message="Loading items..." />
               ) : !latestSnapshot ? (
                 <div className="empty-state"><p>No completed backup for this resource yet.</p></div>
               ) : postsInThread.length === 0 ? (

@@ -303,11 +303,7 @@
 }
 
 /* Loading Container */
-.loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+.recovery-page .loading-container {
   padding: 64px;
   color: #64748b;
   flex: 1;

@@ -1,3 +1,4 @@
+import { CallbackStatus } from '../components/PageControls';
 import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -72,23 +73,12 @@ export default function DatasourceCallback() {
   }, [navigate, returnTo]);
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title" style={{marginBottom: 24}}>Connecting data source...</h1>
-
-        {error ? (
-          <div style={{color: '#dc2626', fontSize: 14}}>
-            <p>{error}</p>
-            <button className="microsoft-btn" onClick={() => navigate(returnTo)} style={{marginTop: 16}}>
-              Back to Data Sources
-            </button>
-          </div>
-        ) : (
-          <div style={{display: 'flex', justifyContent: 'center'}}>
-            <div className="spinner-large" style={{borderTopColor: '#D31245'}}></div>
-          </div>
-        )}
-      </div>
-    </div>
+    <CallbackStatus
+      title="Connecting data source..."
+      error={error}
+      accent="#D31245"
+      backLabel="Back to Data Sources"
+      onBack={() => navigate(returnTo)}
+    />
   );
 }

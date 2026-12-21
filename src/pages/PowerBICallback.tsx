@@ -1,3 +1,4 @@
+import { CallbackStatus } from '../components/PageControls';
 import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -89,23 +90,12 @@ export default function PowerBICallback() {
   }, [navigate, returnTo, tenantId]);
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title" style={{marginBottom: 24}}>Connecting Power BI...</h1>
-
-        {error ? (
-          <div style={{color: '#dc2626', fontSize: 14}}>
-            <p>{error}</p>
-            <button className="microsoft-btn" onClick={() => navigate(returnTo)} style={{marginTop: 16}}>
-              Back to Settings
-            </button>
-          </div>
-        ) : (
-          <div style={{display: 'flex', justifyContent: 'center'}}>
-            <div className="spinner-large" style={{borderTopColor: '#f59e0b'}}></div>
-          </div>
-        )}
-      </div>
-    </div>
+    <CallbackStatus
+      title="Connecting Power BI..."
+      error={error}
+      accent="#f59e0b"
+      backLabel="Back to Settings"
+      onBack={() => navigate(returnTo)}
+    />
   );
 }

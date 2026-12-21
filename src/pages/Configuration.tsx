@@ -1,3 +1,4 @@
+import { LoadingState } from '../components/PageControls';
 import AlertNotifications from '../components/AlertNotifications';
 import { useState, useEffect } from 'react';
 import { reportService } from '../services/reports';
@@ -217,10 +218,7 @@ export default function Configuration() {
   if (loading) {
     return (
       <div className="configuration-page">
-        <div className="loading-container">
-          <div className="spinner" />
-          <p>Loading configuration...</p>
-        </div>
+        <LoadingState message="Loading configuration..." />
       </div>
     );
   }

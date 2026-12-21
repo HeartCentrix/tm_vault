@@ -1,3 +1,4 @@
+import { CallbackStatus } from '../components/PageControls';
 import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -73,23 +74,12 @@ export default function AzureDatasourceCallback() {
   }, [navigate, returnTo]);
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title" style={{marginBottom: 24}}>Connecting Azure...</h1>
-
-        {error ? (
-          <div style={{color: '#dc2626', fontSize: 14}}>
-            <p>{error}</p>
-            <button className="microsoft-btn" onClick={() => navigate(returnTo)} style={{marginTop: 16}}>
-              Back to Data Sources
-            </button>
-          </div>
-        ) : (
-          <div style={{display: 'flex', justifyContent: 'center'}}>
-            <div className="spinner-large" style={{borderTopColor: '#0078d4'}}></div>
-          </div>
-        )}
-      </div>
-    </div>
+    <CallbackStatus
+      title="Connecting Azure..."
+      error={error}
+      accent="#0078d4"
+      backLabel="Back to Data Sources"
+      onBack={() => navigate(returnTo)}
+    />
   );
 }

@@ -1,3 +1,4 @@
+import { LoadingState } from '../components/PageControls';
 import React, { useState, useRef, useCallback, useEffectEvent, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import AzureDbRecoverModal from '../components/AzureDbRecoverModal';
@@ -1560,10 +1561,7 @@ export default function Recovery() {
   if (resourcesLoading) {
     return (
       <div className="recovery-page">
-        <div className="loading-container">
-          <div className="spinner" />
-          <p>Loading recovery data...</p>
-        </div>
+        <LoadingState message="Loading recovery data..." />
       </div>
     );
   }
@@ -2082,10 +2080,7 @@ export default function Recovery() {
                   <div className="item-list-end">Start of conversation</div>
                 )}
                 {itemsLoading ? (
-                  <div className="loading-container">
-                    <div className="spinner" />
-                    <p>Loading items...</p>
-                  </div>
+                  <LoadingState message="Loading items..." />
                 ) : loadFailure ? loadFailure : recoveryItems.length === 0 ? (
                   <div className="empty-state" role="status"><p>{emptyMessage()}</p></div>
                 ) : (
@@ -2182,7 +2177,7 @@ export default function Recovery() {
             /* Calendar Month View — replaces folder tree + item list */
             <div className="panel-calendar">
               {itemsLoading ? (
-                <div className="loading-container"><div className="spinner" /><p>Loading events...</p></div>
+                <LoadingState message="Loading events..." />
               ) : (
                 <CalendarMonthView
                   // Keyed on the snapshot so switching account (or
@@ -2294,7 +2289,7 @@ export default function Recovery() {
                   </span>
                 </div>
                 {itemsLoading ? (
-                  <div className="loading-container"><div className="spinner" /><p>Loading files...</p></div>
+                  <LoadingState message="Loading files..." />
                 ) : loadFailure || (
                   <div
                     className="item-list od-list"

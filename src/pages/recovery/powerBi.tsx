@@ -1,3 +1,4 @@
+import { LoadingState } from '../../components/PageControls';
 import { API } from '../../config/api';
 import { usePowerBiPoint, canRestoreArtifact } from '../../hooks/usePowerBiPoint';
 import { fmtLocalDate } from '../../utils/datetime';
@@ -31,7 +32,7 @@ export function PowerBiFilesView({
 
       <div className="pbi-files-panel">
         {loading ? (
-          <div className="loading-container"><div className="spinner" /><p>Loading files...</p></div>
+          <LoadingState message="Loading files..." />
         ) : error ? (
           <div className="pbi-empty"><p>{error}</p></div>
         ) : items.length === 0 ? (

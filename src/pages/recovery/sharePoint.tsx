@@ -1,3 +1,4 @@
+import { LoadingState } from '../../components/PageControls';
 import React, { useState, useMemo, useEffectEvent, useEffect, useCallback, useRef } from 'react';
 import { API } from '../../config/api';
 import { RecoverySearch } from '../../hooks/useRecoverySearch';
@@ -552,7 +553,7 @@ export function SharePointView({
             {!latestSnapshot ? (
               <div className="pbi-empty"><p>No completed backup for this site yet.</p></div>
             ) : itemsLoading ? (
-              <div className="loading-container"><div className="spinner" /><p>Loading files...</p></div>
+              <LoadingState message="Loading files..." />
             ) : itemsError ? (
               <div className="pbi-empty"><p>{itemsError}</p></div>
             ) : (displayFolders.length + displayRows.length) === 0 ? (
@@ -764,7 +765,7 @@ export function SharePointView({
               <span className="od-count">{subsites.length ? `${subsites.length.toLocaleString()} subsites` : ''}</span>
             </div>
             {subsitesLoading ? (
-              <div className="loading-container"><div className="spinner" /><p>Loading subsites...</p></div>
+              <LoadingState message="Loading subsites..." />
             ) : subsitesError ? (
               <div className="pbi-empty"><p>{subsitesError}</p></div>
             ) : subsites.length === 0 ? (

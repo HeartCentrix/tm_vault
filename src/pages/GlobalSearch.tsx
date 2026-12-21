@@ -1,3 +1,4 @@
+import { Pagination } from '../components/PageControls';
 import { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import './GlobalSearch.css';
@@ -445,21 +446,7 @@ export default function GlobalSearch() {
             </div>
 
             {totalPages > 1 && (
-              <div className="pagination">
-                <button
-                  disabled={page <= 1}
-                  onClick={() => handlePageChange(page - 1)}
-                >
-                  Previous
-                </button>
-                <span>Page {page} of {totalPages}</span>
-                <button
-                  disabled={page >= totalPages}
-                  onClick={() => handlePageChange(page + 1)}
-                >
-                  Next
-                </button>
-              </div>
+              <Pagination label="Search results" onPageChange={handlePageChange} page={page} totalPages={totalPages} />
             )}
           </>
         )}

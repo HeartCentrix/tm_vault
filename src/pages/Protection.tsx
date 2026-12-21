@@ -1,3 +1,4 @@
+import { Pagination } from '../components/PageControls';
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, Fragment } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getResources, resourceMatchesQuery, type ResourceItem, type ResourceListResponse, assignPolicy, unassignPolicy, bulkAssignPolicy, bulkAssignPolicyByFilter, triggerBackup, triggerDiscovery, backupUserWithDiscovery } from '../services/resource';
@@ -1174,11 +1175,7 @@ function ProtectionScope() {
             </button>
           </div>
         </div>
-        <div className="pagination">
-          <button className="pagination-btn" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}><polyline points="15 18 9 12 15 6" /></svg></button>
-          <span className="pagination-page">{page} / {totalPages || 1}</span>
-          <button className="pagination-btn" disabled={page >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}><polyline points="9 18 15 12 9 6" /></svg></button>
-        </div>
+        <Pagination compact label="Resources" onPageChange={setPage} page={page} totalPages={totalPages} />
       </div>
 
       <div className="resources-table-container">

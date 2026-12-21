@@ -1,3 +1,4 @@
+import { LoadingState } from '../../components/PageControls';
 import React, { useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { API } from '../../config/api';
@@ -698,7 +699,7 @@ function AzureDbDataTab({
 
             <div className="az-db-table-wrap">
               {loading ? (
-                <div className="loading-container"><div className="spinner" /><p>Loading rows…</p></div>
+                <LoadingState message="Loading rows…" />
               ) : visibleRows.length === 0 ? (
                 <div className="empty-state"><p>No rows.</p></div>
               ) : (
@@ -1104,7 +1105,7 @@ export function AzureDbView({
         !latestSnapshot ? (
           <div className="pbi-empty"><p>No completed backup for this database yet.</p></div>
         ) : loading ? (
-          <div className="loading-container"><div className="spinner" /><p>Loading configuration…</p></div>
+          <LoadingState message="Loading configuration…" />
         ) : !configItem ? (
           <div className="pbi-empty"><p>No configuration captured in this snapshot.</p></div>
         ) : (configItem.metadata?.server_type === 'AZURE_SQL' || configItem.metadata?.raw?.server_type === 'AZURE_SQL') ? (

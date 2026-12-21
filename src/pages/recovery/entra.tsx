@@ -1,3 +1,4 @@
+import { LoadingState } from '../../components/PageControls';
 import React, { useState, useMemo, useEffect } from 'react';
 import { RecoverySearch } from '../../hooks/useRecoverySearch';
 import { getResourcesByType } from '../../services/resource';
@@ -392,7 +393,7 @@ export function EntraDirectoryView({
               {!latestSnapshot ? (
                 <div className="empty-state"><p>No completed backup for this directory yet.</p></div>
               ) : loading ? (
-                <div className="loading-container"><div className="spinner" /><p>Loading accounts…</p></div>
+                <LoadingState message="Loading accounts…" />
               ) : usersInCategory.length === 0 ? (
                 <div className="empty-state"><p>No accounts in this category.</p></div>
               ) : (
