@@ -36,7 +36,9 @@ export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
       <div className="export-toast__body">
         <div className="export-toast__title">{job.label}</div>
         <div className="export-toast__sub">
-          {running && (job.waiting
+          {running && job.cancelling && 'Cancelling export…'}
+          {running && job.cancelError}
+          {running && !job.cancelling && !job.cancelError && (job.waiting
             ? `Waiting for a free download slot… ${fmtElapsed(now - job.startedAt)} — starts automatically`
             : `Preparing export… ${fmtElapsed(now - job.startedAt)} — runs in the background`)}
           {/* Handed to the browser's downloader (streams to disk), not held by the tab. */}
@@ -44,13 +46,18 @@ export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
           {job.status === 'failed' && (job.error || 'Export failed')}
         </div>
       </div>
+      {job.cancelError && (
+        <button className="export-toast__close" aria-label="Dismiss cancellation warning"
+          onClick={() => exportJobs.dismissCancelError(job.id)}>×</button>
+      )}
       <button
         className="export-toast__close"
-        aria-label={running ? 'Cancel export' : 'Dismiss'}
-        data-tip={running ? 'Cancel export — stops the job' : 'Dismiss'}
+        disabled={running && job.cancelling}
+        aria-label={job.cancelError ? 'Retry cancellation' : running ? 'Cancel export' : 'Dismiss'}
+        data-tip={job.cancelError ? 'Retry cancellation' : running ? 'Cancel export' : 'Dismiss'}
         onClick={() => exportJobs.cancel(job.id)}
       >
-        ×
+        {job.cancelError ? '↻' : '×'}
       </button>
     </div>
   );
@@ -93,7 +100,9 @@ export function ExportToasts() {
   const running = jobs.filter((j) => j.status === 'running').length;
   const done = jobs.filter((j) => j.status === 'ready').length;
   const failed = jobs.filter((j) => j.status === 'failed').length;
+  const cancelErrors = jobs.filter(j => j.cancelError).length;
   const meta = [
+    cancelErrors ? `${cancelErrors} cancellations need attention` : '',
     running ? `${running} running` : '',
     done ? `${done} done` : '',
     failed ? `${failed} failed` : '',

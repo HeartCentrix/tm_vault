@@ -274,6 +274,7 @@ export const RecoveryService = {
 
   subscribeChatExportStatus(jobId: string, cb: {
     onProgress: (p: any) => void;
+    onCancelled?: () => void;
     onComplete: (c: { url: string; sizeBytes: number; sha256: string; unavailableAttachmentCount?: number }) => void;
     onError:    (e: any) => void;
   }): () => void {
@@ -284,6 +285,10 @@ export const RecoveryService = {
     const es = new EventSource(url, { withCredentials: true });
     let fallback: number | null = null;
 
+    es.addEventListener('cancelled', () => {
+      es.close();
+      cb.onCancelled?.();
+    });
     es.addEventListener('progress', (e: MessageEvent) => {
       try { cb.onProgress(JSON.parse(e.data)); } catch { /* ignore */ }
     });
@@ -301,7 +306,8 @@ export const RecoveryService = {
           cb.onComplete(body.download);
           if (fallback) { window.clearInterval(fallback); fallback = null; }
         } else if (body.status === 'FAILED' || body.status === 'CANCELLED') {
-          cb.onError(body.error ?? { code: body.status });
+          if (body.status === 'CANCELLED' && cb.onCancelled) cb.onCancelled();
+          else cb.onError(body.error ?? { code: body.status });
           if (fallback) { window.clearInterval(fallback); fallback = null; }
         } else {
           cb.onProgress(body);

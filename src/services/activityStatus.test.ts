@@ -88,3 +88,27 @@ describe('shared activity status for Overview and Activity', () => {
     expect(result.items[0].status).toBe(status);
   });
 });
+
+describe('Activity cancellation', () => {
+  it('keeps HTTP 202 pending and rejects a conflict', async () => {
+    const { cancelJob } = await import('./activity');
+    const post = vi.fn().mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(null, { status: 409 }));
+    vi.stubGlobal('fetch', post);
+    await expect(cancelJob('queued')).resolves.toBe('pending');
+    await expect(cancelJob('finished')).rejects.toThrow();
+  });
+
+  it('stops a locally tracked export without sending a second POST', async () => {
+    const { cancelJob } = await import('./activity');
+    const { exportJobs } = await import('./exportJobs');
+    const stop = vi.fn();
+    const post = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', post);
+    exportJobs.track('local', 'Chat', { cancelUrl: '/chat/cancel', stop });
+    await expect(cancelJob('local')).resolves.toBe('cancelled');
+    expect(stop).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledOnce();
+    expect(exportJobs.canDownload('local')).toBe(false);
+  });
+});

@@ -371,7 +371,9 @@ export function DownloadModal({
         // callbacks (they download the SAS artifact + mark the job done).
         const unsub = RecoveryService.subscribeChatExportStatus(jobId, {
           onProgress: () => { /* toast shows elapsed time, not percent */ },
+          onCancelled: () => exportJobs.markCancelled(jobId),
           onComplete: (c) => {
+            if (!exportJobs.canDownload(jobId)) return;
             // SAS URL already carries auth in the query string — don't send any
             // headers (they'd force a CORS preflight the blob account doesn't
             // allow). Use an anchor-tag click so the browser streams the ZIP

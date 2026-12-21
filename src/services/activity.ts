@@ -1,3 +1,4 @@
+import { exportJobs } from './exportJobs';
 import { API } from '../config/api';
 import { collectIncompleteResourceIds, RETRY_DISPATCH_LIMIT } from '../utils/retryEligibility';
 import { copyWorkProgress } from '../utils/copyWorkProgress';
@@ -172,11 +173,19 @@ export async function getActivities(
   };
 }
 
-export async function cancelJob(jobId: string): Promise<void> {
+export async function cancelJob(jobId: string): Promise<'pending' | 'cancelled'> {
+  // Cancel through the toast store when this tab also owns a pending
+  // browser download. It stops the header probe or chat subscription.
+  const tracked = exportJobs.getSnapshot().find(j => j.id === jobId);
+  if (tracked?.status === 'running') {
+    if (!await exportJobs.cancel(jobId)) throw new Error('Cancellation not confirmed');
+    return exportJobs.getSnapshot().some(j => j.id === jobId) ? 'pending' : 'cancelled';
+  }
   const res = await fetch(API.JOBS.CANCEL(jobId), { method: 'POST' });
   if (!res.ok && res.status !== 204) {
     throw new Error(`Failed to cancel job: ${res.statusText}`);
   }
+  return res.status === 202 ? 'pending' : 'cancelled';
 }
 
 export interface RetryOutcome {

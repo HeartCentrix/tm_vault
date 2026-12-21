@@ -113,3 +113,87 @@ describe('exportJobs long jobs', () => {
     await vi.waitFor(async () => expect((await job('bad1'))?.status).toBe('failed'));
   });
 });
+
+describe('export cancellation', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.resetModules(); });
+
+  it.each(['status', 'download'])('ignores a late %s response after cancel', async (step) => {
+    vi.useFakeTimers();
+    const click = vi.fn();
+    vi.stubGlobal('document', { createElement: () => ({ click }), body: { appendChild() {}, removeChild() {} } });
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    const requests = vi.fn(async (url: string) => {
+      if (url.includes('/cancel')) return new Response(null, { status: 204 });
+      const download = url.includes('/download');
+      if (download === (step === 'download')) return pending;
+      return download ? new Response('zip') : Response.json({ status: 'COMPLETED' });
+    });
+    vi.stubGlobal('fetch', requests);
+    const { exportJobs } = await import('./exportJobs');
+    const id = 'late-' + step;
+    exportJobs.start(id, 'Export', 'x.zip', 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(requests).toHaveBeenCalledTimes(step === 'download' ? 2 : 1);
+    await exportJobs.cancel(id);
+    finish(step === 'download' ? new Response('zip') : Response.json({ status: 'COMPLETED' }));
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(click).not.toHaveBeenCalled();
+    expect(requests).toHaveBeenCalledTimes(step === 'download' ? 3 : 2);
+  });
+
+  it('retains failed cancellation for retry and suppresses late chat completion', async () => {
+    const stop = vi.fn();
+    const requests = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', requests);
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.track('retry', 'Chat', { cancelUrl: '/cancel', stop });
+    await exportJobs.cancel('retry');
+    exportJobs.markReady('retry');
+    expect(exportJobs.getSnapshot().find(j => j.id === 'retry')?.cancelError).toBeTruthy();
+    expect(exportJobs.canDownload('retry')).toBe(false);
+    await exportJobs.cancel('retry');
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(exportJobs.getSnapshot().some(j => j.id === 'retry')).toBe(false);
+  });
+
+  it('keeps an accepted request pending until terminal confirmation and sends one POST', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ status: 'CANCELLING' }, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({ status: 'CANCELLED' }));
+    vi.stubGlobal('fetch', fetcher);
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.track('accepted', 'Chat', { cancelUrl: '/cancel' });
+    await Promise.all([exportJobs.cancel('accepted'), exportJobs.cancel('accepted')]);
+    expect(exportJobs.getSnapshot().find(j => j.id === 'accepted')?.cancelling).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(exportJobs.getSnapshot().some(j => j.id === 'accepted')).toBe(false);
+  });
+
+  it('allows dismissal if the job disappears during cancellation', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 })));
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.track('missing', 'Chat', { cancelUrl: '/cancel' });
+    await exportJobs.cancel('missing');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(exportJobs.getSnapshot().find(j => j.id === 'missing')).toMatchObject({ status: 'failed', cancelling: false });
+    await exportJobs.cancel('missing');
+    expect(exportJobs.getSnapshot().some(j => j.id === 'missing')).toBe(false);
+  });
+
+  it('reports completion winning a cancel race without auto-downloading', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 'COMPLETED' }, { status: 202 })));
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.track('finished', 'Chat', { cancelUrl: '/cancel' });
+    await exportJobs.cancel('finished');
+    const job = exportJobs.getSnapshot().find(j => j.id === 'finished');
+    expect(job?.status).toBe('failed');
+    expect(job?.error).toContain('Activity');
+  });
+});

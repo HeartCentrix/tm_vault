@@ -37,3 +37,15 @@ describe('ExportToasts waiting for a slot', () => {
     expect(html).not.toContain('Preparing export');
   });
 });
+
+it('distinguishes pending cancellation from an actionable retry', () => {
+  const active: ExportJob = { ...job, status: 'running', partial: false };
+  const pending = renderToStaticMarkup(<ToastCard job={{ ...active, cancelling: true }} now={0} />);
+  expect(pending).toContain('Cancelling export');
+  expect(pending).toContain('disabled');
+  expect(pending).not.toContain('Preparing export');
+  const retry = renderToStaticMarkup(<ToastCard job={{ ...active, cancelError: 'Try again' }} now={0} />);
+  expect(retry).toContain('Retry cancellation');
+  expect(retry).toContain('Try again');
+  expect(retry).not.toContain('disabled');
+});

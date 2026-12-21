@@ -475,10 +475,16 @@ export default function Activity() {
     // partitioned worker-pool slice gets cancelled by one click.
     const targets = jobIds && jobIds.length > 0 ? jobIds : [rowId];
     try {
-      await Promise.all(targets.map(id => cancelJob(id)));
-      setActivities(prev => prev.map(a => a.id === rowId ? { ...a, status: 'Canceled' } : a));
-    } catch (e) {
-      console.error('Failed to cancel job:', e);
+      const results = await Promise.allSettled(targets.map(id => cancelJob(id)));
+      if (results.some(r => r.status === 'rejected')) {
+        setRetryNotice('Could not confirm cancellation for every job. Check its current status and retry if needed.');
+      } else if (results.some(r => r.status === 'fulfilled' && r.value === 'pending')) {
+        setRetryNotice('Cancellation requested. Activity will update when the job stops.');
+      } else {
+        setRetryNotice(null);
+      }
+      await fetchData();
+    } finally {
       setCancellingJobs(prev => {
         const next = new Set(prev);
         next.delete(rowId);
