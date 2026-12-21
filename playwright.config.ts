@@ -6,7 +6,7 @@ import { baseURL } from './e2e/origin';
 export default defineConfig({
   testDir: './e2e',
   testMatch: [
-    'accessibility', 'activity-polling', 'callbacks', 'chat-presentation',
+    'accessibility', 'activity-polling', 'callbacks', 'chat-export', 'chat-presentation',
     'dashboard-size', 'download', 'notifications', 'protection-assignments', 'recovery-row',
     'responsive', 'secret-deletion', 'theme',
   ].map(name => `**/${name}.spec.ts`),
@@ -14,7 +14,7 @@ export default defineConfig({
   forbidOnly: true,
   use: { baseURL },
   webServer: process.env.E2E_URL ? undefined : {
-    command: `npm run dev -- --host 127.0.0.1 --port ${new URL(baseURL).port} --strictPort`,
+    command: `npm run dev -- --config e2e/vite.config.ts --host 127.0.0.1 --port ${new URL(baseURL).port} --strictPort`,
     url: baseURL,
     env: { VITE_API_URL: '/api/v1' },
     reuseExistingServer: false,
