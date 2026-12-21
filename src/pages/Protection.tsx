@@ -184,8 +184,8 @@ function SlaCell({ resource, policies, onChange, onSettings, disabled }: {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  useEffect(() => {
-    if (open && ref.current) {
+  const toggleMenu = () => {
+    if (!open && ref.current) {
       const rect = ref.current.getBoundingClientRect();
       const menuHeight = 320; // approximate max height of SLA menu
       const spaceBelow = window.innerHeight - rect.bottom;
@@ -195,11 +195,12 @@ function SlaCell({ resource, policies, onChange, onSettings, disabled }: {
         : { top: rect.bottom + 4, left: rect.left }
       );
     }
-  }, [open]);
+    setOpen(!open);
+  };
 
   return (
     <div className="sla-dropdown" ref={ref}>
-      <button disabled={disabled} className={`sla-header ${!isProtected ? 'not-protected' : ''}`} onClick={() => setOpen(!open)}>
+      <button disabled={disabled} className={`sla-header ${!isProtected ? 'not-protected' : ''}`} onClick={toggleMenu}>
         {!isProtected && (
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="sla-header-icon-left">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />

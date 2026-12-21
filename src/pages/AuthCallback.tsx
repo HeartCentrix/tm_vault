@@ -1,3 +1,4 @@
+import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { authService } from '../services/auth';
@@ -6,7 +7,8 @@ import './Auth.css';
 export default function AuthCallback() {
   const navigate = useNavigate();
   const handled = useRef(false);
-  const [error, setError] = useState('');
+
+  const [error, setError] = useState(() => callbackError('login'));
 
   useEffect(() => {
     if (handled.current) return;
@@ -18,24 +20,14 @@ export default function AuthCallback() {
     // leak via browser history, the back/forward cache, the Referer header,
     // or any analytics that reads location.href on render. This must run
     // before any await so the purge happens on the same tick as the load.
-    const rawHash = window.location.hash.startsWith('#')
-      ? window.location.hash.slice(1)
-      : window.location.hash;
-    const fragmentParams = new URLSearchParams(rawHash);
-    const queryParams = new URLSearchParams(window.location.search);
-    const params = fragmentParams.has('code') || fragmentParams.has('error')
-      ? fragmentParams
-      : queryParams;
+    const params = callbackParams();
     window.history.replaceState({}, '', window.location.pathname);
 
     const code = params.get('code');
     const state = params.get('state') || undefined;
     const authError = params.get('error');
 
-    if (authError) {
-      setError(`Microsoft login error: ${authError}`);
-      return;
-    }
+    if (authError) return;
 
     if (code) {
       (async () => {

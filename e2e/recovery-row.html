@@ -10,6 +10,7 @@
   import BackupSizeSummary from '/src/components/BackupSizeSummary.tsx'
 
   const root = createRoot(document.getElementById('root'))
+  window.renderSummary = resourceId => root.render(createElement(BackupSizeSummary, { resourceId }))
   window.renderRow = (snapshotId, raw, email) => {
     root.render(createElement(email ? EmailPreview : ChatItemRow, {
       item: { id: 'same-message', snapshotId, metadata: { raw } },

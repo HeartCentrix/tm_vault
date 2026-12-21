@@ -79,7 +79,6 @@ export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
 export function ExportToasts() {
   const jobs = useSyncExternalStore(exportJobs.subscribe, exportJobs.getSnapshot);
   const [now, setNow] = useState(() => Date.now());
-  const [expanded, setExpanded] = useState(false);
 
   // Tick every second while anything runs so the elapsed timer moves.
   useEffect(() => {
@@ -87,11 +86,6 @@ export function ExportToasts() {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [jobs]);
-
-  // Collapse automatically once everything is down to a single (or no) job.
-  useEffect(() => {
-    if (jobs.length <= 1 && expanded) setExpanded(false);
-  }, [jobs.length, expanded]);
 
   if (jobs.length === 0) return null;
 
@@ -103,6 +97,11 @@ export function ExportToasts() {
     );
   }
 
+  return <JobGroup jobs={jobs} now={now} />;
+}
+
+function JobGroup({ jobs, now }: { jobs: ReturnType<typeof exportJobs.getSnapshot>; now: number }) {
+  const [expanded, setExpanded] = useState(false);
   const running = jobs.filter((j) => j.status === 'running').length;
   const done = jobs.filter((j) => j.status === 'ready').length;
   const failed = jobs.filter((j) => j.status === 'failed').length;

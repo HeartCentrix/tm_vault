@@ -1,3 +1,4 @@
+import { useRequest } from '../hooks/useRequest';
 import { toggleSelection } from '../utils/toggleSelection';
 import { graphDueDate, tableValue } from '../services/snapshotValues';
 import type { GraphAttachment, MessageReference, GraphRecord, Recipient, Mention, Attendee, SystemEvent, Subsite, DatabaseConfig, TableRow, SnapshotMetadata } from '../services/snapshotTypes';
@@ -39,6 +40,14 @@ function folderCheckbox(state: ReturnType<ReturnType<typeof folderChecks>>, titl
 
 // Views that render a resource's whole file list (SharePoint, Groups & Teams, Entra, Power BI, Azure DB)
 // load every page: one 5,000-row page silently dropped the rest from the list and from select-all.
+const emptySnapshotFiles: SnapshotItemDetail[] = [];
+
+function useSnapshotFiles(snapshotId?: string) {
+  const request = useMemo(() => snapshotId ? () => listAllSnapshotFiles(snapshotId) : null, [snapshotId]);
+  const { data, loading } = useRequest(request);
+  return { items: data?.content ?? emptySnapshotFiles, loading };
+}
+
 async function listAllSnapshotFiles(snapshotId: string) {
   const content = await walkAllPages((page, size) => SnapshotService.listSnapshotFiles(snapshotId, page, size), 5000);
   return { content };
@@ -343,7 +352,6 @@ function EmailMessage({ item }: { item: RecoveryItem }) {
   useEffect(() => {
     if (!needsBody) return;
     let cancelled = false;
-    setFailedForId(prev => (prev === item.id ? null : prev));
     (async () => {
       try {
         const d = await SnapshotService.getItemDetail(item.snapshotId, item.id);
@@ -546,7 +554,7 @@ function EmailMessage({ item }: { item: RecoveryItem }) {
                 Couldn't load the full message.{' '}
                 <button
                   type="button"
-                  onClick={() => setBodyFetchNonce(n => n + 1)}
+                  onClick={() => { setFailedForId(null); setBodyFetchNonce(n => n + 1); }}
                   style={{ background: 'none', border: 'none', color: '#4a9eda', cursor: 'pointer', padding: 0, textDecoration: 'underline', font: 'inherit' }}
                 >
                   Retry
@@ -2101,7 +2109,7 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
 }) {
   const query = React.useContext(RecoverySearch);
   const [allEvents, setAllEvents] = useState<CalendarEvent[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(snapshotId));
   // Rollup while the multi-page event walk is in flight (35,026 events on
   // the heaviest account here = 36 round trips), and a settled notice when
   // the walk did NOT yield the complete set. The grid, the filter sidebar
@@ -2175,36 +2183,17 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
     };
   }, [popover?.pinned]);
 
-  // Monotonic staleness key — same pattern as requestKeyRef /
-  // foldersKeyRef / contentSnapshotsKeyRef on the page below. This
-  // component is keyed on the snapshot id at its mount site, but the
-  // events effect must guard on its own too: with the Calendar tab active
-  // the component is not unmounted between account clicks, so a slow load
-  // for account A could otherwise land and render A's events under
-  // account B.
-  const eventsKeyRef = useRef(0);
+  // The parent keys CalendarMonthView by snapshot. Also ignore late
+  // progress callbacks from an aborted page walk within the same mount.
 
   // Load EVERY event for this snapshot. viewDate stays on today's month
   // (the initial value passed to useState) so the user always lands on
   // the current month when they open the Calendar tab.
   useEffect(() => {
-    if (!snapshotId) {
-      // Bump so an in-flight walk for the snapshot being torn down can't
-      // land later and repopulate the cleared grid.
-      eventsKeyRef.current++;
-      setAllEvents([]);
-      setLoadProgress(null);
-      setLoadNotice(null);
-      setLoading(false);
-      return;
-    }
-    const myKey = ++eventsKeyRef.current;
+    if (!snapshotId) return;
     // Abort so switching account mid-walk stops the remaining page
     // requests instead of finishing a 36-page load nobody is looking at.
     const controller = new AbortController();
-    setLoading(true);
-    setLoadProgress(null);
-    setLoadNotice(null);
     // Cached wrapper: re-opening the Calendar tab (this component unmounts
     // on every tab switch) must not re-pay the 36-request walk against the
     // 22M-row snapshot_items table. Keyed on snapshotId, so a fresh backup
@@ -2212,7 +2201,7 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
     SnapshotService.listAllCalendarEventsCached(snapshotId, {
       signal: controller.signal,
       onProgress: (loaded, total) => {
-        if (myKey !== eventsKeyRef.current) return;
+        if (controller.signal.aborted) return;
         setLoadProgress(loaded < total ? { loaded, total } : null);
       },
       // Paint the first 1,000 events the moment they land (~1.3 s)
@@ -2226,19 +2215,19 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
       // keeps counting, so a partial grid is never presented as the
       // whole calendar; the .then below replaces it wholesale.
       onFirstPage: (firstPage) => {
-        if (myKey !== eventsKeyRef.current) return;
+        if (controller.signal.aborted) return;
         setAllEvents(firstPage);
       },
     })
       .then(({ events, total, truncated }) => {
-        if (myKey !== eventsKeyRef.current) return;  // stale — a newer snapshot was selected
+        if (controller.signal.aborted) return;  // stale — a newer snapshot was selected
         setAllEvents(events);
         setLoadNotice(truncated
           ? `Showing ${events.length.toLocaleString()} of ${total.toLocaleString()} events`
           : null);
       })
       .catch(err => {
-        if (myKey !== eventsKeyRef.current) return;
+        if (controller.signal.aborted) return;
         // Unmounting (tab switch) aborts the walk — that is teardown, not
         // a failed load, so it must not be reported as one.
         if (err?.name === 'AbortError') return;
@@ -2249,7 +2238,7 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
         setLoadNotice('Could not load events');
       })
       .finally(() => {
-        if (myKey === eventsKeyRef.current) {
+        if (!controller.signal.aborted) {
           setLoading(false);
           setLoadProgress(null);
         }
@@ -4321,6 +4310,10 @@ function AzureSqlConfiguration({ raw, snapshotId, itemId }: { raw: DatabaseConfi
  * Database tab body — tree db → schema → tables on the left, paginated
  * row-view with search (op + value on the first column) on the right.
  */
+const emptyTable = {
+  columns: [] as string[], rows: [] as TableRow[], total: 0, hasMore: false, firstColumn: null,
+};
+
 function AzureDbDataTab({
   snapshotId, databases, tableItems, selectedItems, onToggleItem,
 }: {
@@ -4361,11 +4354,6 @@ function AzureDbDataTab({
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(50);
-  const [data, setData] = useState<{ columns: string[]; rows: TableRow[]; total: number; hasMore: boolean; firstColumn: string | null }>({
-    columns: [], rows: [], total: 0, hasMore: false, firstColumn: null,
-  });
-  const [loading, setLoading] = useState(false);
-
   // Search input state — default op to "=" so the first option shown
   // in the dropdown matches the state, otherwise `submitSearch` bails
   // out early thinking no operator was chosen.
@@ -4377,25 +4365,28 @@ function AzureDbDataTab({
   // user hide columns from the rendered table and bring them back via
   // the "Add new column" input. Reset whenever the user switches table
   // so a fresh set of columns is shown.
-  const [visibleColumns, setVisibleColumns] = useState<string[]>([]);
+  const [chosenColumns, setVisibleColumns] = useState<string[] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Reset page/search whenever the selected table changes.
-  useEffect(() => {
+  const selectTable = (id: string) => {
+    if (id === selectedTableId) return;
+    setSelectedTableId(id);
     setPage(1);
     setSearchOp('=');
     setSearchVal('');
     setAppliedFilter(null);
-    setVisibleColumns([]);
-  }, [selectedTableId]);
+    setVisibleColumns(null);
+    setSettingsOpen(false);
+  };
 
-  // First load of data columns → seed visibleColumns with the full set.
-  // Keep the user's current selection on subsequent pagination reloads.
-  useEffect(() => {
-    if (data.columns.length && visibleColumns.length === 0) {
-      setVisibleColumns(data.columns);
-    }
-  }, [data.columns, visibleColumns.length]);
+  const request = useMemo(() => selectedTableId && snapshotId
+    ? () => SnapshotService.getAzureDbTable(snapshotId, selectedTableId, {
+        page, size: pageSize, op: appliedFilter?.op, val: appliedFilter?.val,
+      })
+    : null, [snapshotId, selectedTableId, page, pageSize, appliedFilter]);
+  const { data: result, loading, error: tableError } = useRequest(request);
+  const data = result ?? emptyTable;
+  const visibleColumns = chosenColumns ?? data.columns;
 
   // Columns that are hidden right now = present in data but not visible.
   // Used by the Settings modal's "Add new column" input to validate.
@@ -4403,23 +4394,6 @@ function AzureDbDataTab({
     () => data.columns.filter(c => !visibleColumns.includes(c)),
     [data.columns, visibleColumns],
   );
-
-  // Load data whenever page or applied filter changes.
-  useEffect(() => {
-    if (!selectedTableId || !snapshotId) {
-      setData({ columns: [], rows: [], total: 0, hasMore: false, firstColumn: null });
-      return;
-    }
-    setLoading(true);
-    SnapshotService.getAzureDbTable(snapshotId, selectedTableId, {
-      page, size: pageSize,
-      op: appliedFilter?.op,
-      val: appliedFilter?.val,
-    })
-      .then(setData)
-      .catch(() => setData({ columns: [], rows: [], total: 0, hasMore: false, firstColumn: null }))
-      .finally(() => setLoading(false));
-  }, [snapshotId, selectedTableId, page, appliedFilter]);
 
   const column = selectedTable?.metadata?.columns?.[0];
   const firstCol = data.firstColumn || (typeof column === 'string' ? column : '');
@@ -4603,7 +4577,7 @@ function AzureDbDataTab({
                         <div
                           key={tbl.id}
                           className={`az-db-tree-row az-db-tree-tablerow ${selectedTableId === tbl.id ? 'active' : ''}`}
-                          onClick={() => setSelectedTableId(tbl.id)}
+                          onClick={() => selectTable(tbl.id)}
                         >
                           <input
                             type="checkbox"
@@ -4756,15 +4730,16 @@ function AzureDbDataTab({
         )}
       </div>
 
-      <ColumnSettingsModal
-        open={settingsOpen}
+      {tableError && <p role="alert">Could not load table rows.</p>}
+      {settingsOpen && <ColumnSettingsModal
+        key={JSON.stringify(visibleColumns)}
         onClose={() => setSettingsOpen(false)}
         allColumns={data.columns}
         visibleColumns={visibleColumns}
         hiddenColumns={hiddenColumns}
         primaryColumn={firstCol}
         onSave={next => setVisibleColumns(next)}
-      />
+      />}
     </div>
   );
 }
@@ -4781,9 +4756,8 @@ function AzureDbDataTab({
  *   • Clicking a trash icon does NOT close the modal.
  */
 function ColumnSettingsModal({
-  open, onClose, allColumns, visibleColumns, hiddenColumns, primaryColumn, onSave,
+  onClose, allColumns, visibleColumns, hiddenColumns, primaryColumn, onSave,
 }: {
-  open: boolean;
   onClose: () => void;
   allColumns: string[];
   visibleColumns: string[];
@@ -4794,18 +4768,6 @@ function ColumnSettingsModal({
   const [pending, setPending] = useState<string[]>(visibleColumns);
   const [addText, setAddText] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
-
-  // Reset pending state whenever the modal (re-)opens or the source
-  // columns change underneath us.
-  useEffect(() => {
-    if (open) {
-      setPending(visibleColumns);
-      setAddText('');
-      setAddError(null);
-    }
-  }, [open, visibleColumns]);
-
-  if (!open) return null;
 
   const handleDelete = (c: string) => {
     // Don't let the user remove the primary column — the backend search
@@ -4953,17 +4915,7 @@ function AzureDbView({
     return completed[0] || null;
   }, [snapshots, resourceId, overrideSnapshotId]);
 
-  const [items, setItems] = useState<SnapshotItemDetail[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!latestSnapshot) { setItems([]); return; }
-    setLoading(true);
-    listAllSnapshotFiles(latestSnapshot.id)
-      .then(data => setItems(data.content || []))
-      .catch(() => { setItems([]); })
-      .finally(() => setLoading(false));
-  }, [latestSnapshot?.id]);
+  const { items, loading } = useSnapshotFiles(latestSnapshot?.id);
 
   // ── Bucket items by item_type for fast access across tabs.
   const configItem = useMemo(
@@ -5002,11 +4954,8 @@ function AzureDbView({
   }, [dbItems, schemaFiles, tableItems]);
 
   // Schema tab state
-  const [schemaSelectedDb, setSchemaSelectedDb] = useState<string | null>(null);
-  useEffect(() => {
-    if (activeTab !== 'schema') return;
-    if (!schemaSelectedDb && databases.length) setSchemaSelectedDb(databases[0]);
-  }, [activeTab, databases, schemaSelectedDb]);
+  const [requestedDb, setSchemaSelectedDb] = useState<string | null>(null);
+  const schemaSelectedDb = requestedDb && databases.includes(requestedDb) ? requestedDb : databases[0];
 
   // Build an N-level deep tree for the selected db. folder_path values
   // like "testdb/sql/public/Tables" yield nested nodes under sql →
@@ -5031,9 +4980,6 @@ function AzureDbView({
   }, [schemaFiles, schemaSelectedDb]);
 
   const [expandedSchemaFolders, setExpandedSchemaFolders] = useState<Set<string>>(new Set());
-  // Reset folder expansion when the selected db changes so each db
-  // starts collapsed (matches the AFI screenshots).
-  useEffect(() => { setExpandedSchemaFolders(new Set()); }, [schemaSelectedDb]);
 
   const renderSchemaNode = (node: SchemaNode, path: string, depth: number): React.ReactNode[] => {
     const out: React.ReactNode[] = [];
@@ -5123,13 +5069,6 @@ function AzureDbView({
     return out;
   };
 
-  // Data tab state — database selection drives AzureDbDataTab below.
-  const [dataSelectedDb, setDataSelectedDb] = useState<string | null>(null);
-  useEffect(() => {
-    if (activeTab !== 'database') return;
-    if (!dataSelectedDb && databases.length) setDataSelectedDb(databases[0]);
-  }, [activeTab, databases, dataSelectedDb]);
-
   return (
     <>
       <div className="content-type-tabs">
@@ -5175,7 +5114,7 @@ function AzureDbView({
                   <button
                     key={db}
                     className={`folder-item az-db-row ${schemaSelectedDb === db ? 'active' : ''}`}
-                    onClick={() => setSchemaSelectedDb(db)}
+                    onClick={() => { if (db !== schemaSelectedDb) setExpandedSchemaFolders(new Set()); setSchemaSelectedDb(db); }}
                   >
                     {/* No checkbox on the Schema left rail — selection
                         happens in the middle-panel folder tree. Left
@@ -5215,6 +5154,7 @@ function AzureDbView({
         /* Database tab — tree left rail (db → schema → tables) +
            full-width middle data pane with search + pagination. */
         <AzureDbDataTab
+          key={latestSnapshot?.id}
           snapshotId={latestSnapshot?.id || ''}
           databases={databases}
           tableItems={tableItems}
@@ -5419,17 +5359,7 @@ function GroupTeamsView({
       })[0] || null;
   }, [snapshots, resourceId]);
 
-  const [items, setItems] = useState<SnapshotItemDetail[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!latestSnapshot) { setItems([]); return; }
-    setLoading(true);
-    listAllSnapshotFiles(latestSnapshot.id)
-      .then(data => setItems(data.content || []))
-      .catch(() => { setItems([]); })
-      .finally(() => setLoading(false));
-  }, [latestSnapshot?.id]);
+  const { items, loading } = useSnapshotFiles(latestSnapshot?.id);
 
   // Counts per tab for the tab header badges. For Mail we only count
   // actual posts (GROUP_MAILBOX_POST) — threads are folder containers,
@@ -6033,7 +5963,6 @@ function EntraBucketView<T extends { id: string; name?: string | null; metadata?
   const [bucket, setBucket] = useState<string>(buckets[0] || '');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  useEffect(() => { setSelectedId(null); }, [bucket]);
 
   const bucketed = useMemo(() => {
     const out: Record<string, T[]> = Object.fromEntries(buckets.map(b => [b, []]));
@@ -6059,7 +5988,7 @@ function EntraBucketView<T extends { id: string; name?: string | null; metadata?
               <button
                 key={b}
                 className={`folder-item ${bucket === b ? 'active' : ''}`}
-                onClick={() => setBucket(b)}
+                onClick={() => { if (bucket !== b) setSelectedId(null); setBucket(b); }}
               >
                 <span className="folder-name">{b}</span>
                 {count > 0 && <span className="folder-count">{count}</span>}
@@ -6137,17 +6066,7 @@ function EntraDirectoryView({
       })[0] || null;
   }, [snapshots, resourceId]);
 
-  const [items, setItems] = useState<SnapshotItemDetail[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!latestSnapshot) { setItems([]); return; }
-    setLoading(true);
-    listAllSnapshotFiles(latestSnapshot.id)
-      .then(data => setItems(data.content || []))
-      .catch(() => { setItems([]); })
-      .finally(() => setLoading(false));
-  }, [latestSnapshot?.id]);
+  const { items, loading } = useSnapshotFiles(latestSnapshot?.id);
 
   const tabCounts = useMemo(() => {
     const counts: Record<EntraTab, number> = {
@@ -6219,10 +6138,6 @@ function EntraDirectoryView({
 
   const usersInCategory = usersByCategory[userCategory];
 
-  // Reset the selected user when switching categories so the right pane
-  // doesn't keep showing a user no longer in the list.
-  useEffect(() => { setSelectedUserId(null); }, [userCategory]);
-
   const selectedUser = useMemo(
     () => usersInCategory.find(u => u.id === selectedUserId) || null,
     [usersInCategory, selectedUserId],
@@ -6260,7 +6175,7 @@ function EntraDirectoryView({
                   <button
                     key={c}
                     className={`folder-item ${userCategory === c ? 'active' : ''}`}
-                    onClick={() => setUserCategory(c)}
+                    onClick={() => { if (userCategory !== c) setSelectedUserId(null); setUserCategory(c); }}
                   >
                     <span className="folder-name">{USER_CATEGORY_LABELS[c]}</span>
                     {count > 0 && <span className="folder-count">{count}</span>}

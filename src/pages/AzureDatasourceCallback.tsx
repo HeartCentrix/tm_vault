@@ -1,3 +1,4 @@
+import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/auth';
@@ -33,11 +34,12 @@ export default function AzureDatasourceCallback() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const handled = useRef(false);
-  const [error, setError] = useState('');
   const returnTo = safeInAppPath(
     searchParams.get('return_to') || readTransition('consent_return_to'),
     '/tenants',
   );
+
+  const [error, setError] = useState(() => callbackError('azure'));
 
   useEffect(() => {
     if (handled.current) return;
@@ -46,13 +48,7 @@ export default function AzureDatasourceCallback() {
     // OAuth code arrives in the URL fragment (response_mode=fragment).
     // Snapshot it and purge the URL on the same tick so the code never
     // ends up in history, Referer, or any analytics that reads location.
-    const rawHash = window.location.hash.startsWith('#')
-      ? window.location.hash.slice(1)
-      : window.location.hash;
-    const fragmentParams = new URLSearchParams(rawHash);
-    const params = fragmentParams.has('code') || fragmentParams.has('error')
-      ? fragmentParams
-      : searchParams;
+    const params = callbackParams();
     window.history.replaceState({}, '', window.location.pathname);
 
     const code = params.get('code');
@@ -60,10 +56,7 @@ export default function AzureDatasourceCallback() {
     const authError = params.get('error');
     sessionStorage.removeItem('consent_return_to');
 
-    if (authError) {
-      setError(`Connection error: ${authError}`);
-      return;
-    }
+    if (authError) return;
 
     if (code) {
       (async () => {
@@ -77,7 +70,7 @@ export default function AzureDatasourceCallback() {
         }
       })();
     }
-  }, [navigate, returnTo, searchParams]);
+  }, [navigate, returnTo]);
 
   return (
     <div className="auth-page">

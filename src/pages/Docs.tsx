@@ -63,8 +63,11 @@ export default function Docs() {
     if (!hash) return;
     const el = document.getElementById(hash);
     if (el) {
-      requestAnimationFrame(() => el.scrollIntoView({ block: 'start', behavior: 'auto' }));
-      setActiveId(hash);
+      const frame = requestAnimationFrame(() => {
+        el.scrollIntoView({ block: 'start', behavior: 'auto' });
+        setActiveId(hash);
+      });
+      return () => cancelAnimationFrame(frame);
     }
   }, [location.hash]);
 

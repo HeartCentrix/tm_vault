@@ -6,6 +6,7 @@ declare global {
     renderRow(id: string, message: object, email: boolean): void
     renderThread(count: number): void
     renderModes(mode: string): void
+    renderSummary(resourceId: string): void
   }
 }
 
@@ -206,4 +207,36 @@ test('hook order survives closed, open and unsupported recovery branches in Stri
     expect(errors).toEqual([])
   }
   expect(calls).toEqual([])
+})
+
+test('resource changes hide stale backup totals and ignore out-of-order results', async ({ page }) => {
+  const base = server.resolvedUrls!.local[0]
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/storage-summary', async route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)
+    if (id === 'slow') await held
+    if (id === 'failed') return route.fulfill({ status: 503, json: {} })
+    return route.fulfill({ json: { totalBytes: id === 'first' ? 1024 : id === 'slow' ? 2048 : 4096,
+      dailySeries: [], deltas: { week: 0, month: 0, year: 0 } } })
+  })
+  await page.goto(base + 'e2e/recovery-row.html')
+  const show = (id: string) => page.evaluate(resource => window.renderSummary(resource), id)
+  const total = page.locator('.bss-value')
+  await show('first')
+  await expect(total).toHaveText('1 KB')
+  const slow = page.waitForRequest('**/slow/storage-summary')
+  try {
+    await show('slow')
+    await slow
+    await expect(total).toHaveText('…')
+    await show('current')
+    await expect(total).toHaveText('4 KB')
+  } finally {
+    release()
+  }
+  await page.waitForLoadState('networkidle')
+  await expect(total).toHaveText('4 KB')
+  await show('failed')
+  await expect(total).toHaveText('—')
 })

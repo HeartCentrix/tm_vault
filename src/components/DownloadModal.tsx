@@ -210,8 +210,12 @@ function getPstAutoLabel(
   return `${selectedCount} item${selectedCount !== 1 ? 's' : ''} exported as PST (${what}) — opens in Outlook`;
 }
 
-export function DownloadModal({
-  isOpen,
+export function DownloadModal(props: DownloadModalProps) {
+  if (!props.isOpen) return null;
+  return <DownloadSession key={JSON.stringify([props.resourceId, props.contentType, props.snapshotIds])} {...props} />;
+}
+
+function DownloadSession({
   onClose,
   snapshotIds,
   itemIds,
@@ -227,13 +231,13 @@ export function DownloadModal({
   isArchive = false,
   excludedItemIds,
 }: DownloadModalProps) {
-  const [requestedScope, setScope] = useState<Scope>('selected');
+  const [requestedScope, changeScope] = useState<Scope>('selected');
   // Chat export supports a single conversation or explicit message selection.
   const scope: Scope = contentType === 'chats' || resourceKind === 'power_bi' ? 'selected' : requestedScope;
   const [workloads, setWorkloads] = useState<Set<DownloadWorkload>>(
     new Set(['Mail', 'Contacts', 'Calendar']),
   );
-  const [exportFormat, setExportFormat] = useState<string>(DEFAULT_FORMAT[contentType]);
+  const [requestedFormat, setExportFormat] = useState<string>(DEFAULT_FORMAT[contentType]);
   const [includeAttachments, setIncludeAttachments] = useState<boolean>(true);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -245,14 +249,9 @@ export function DownloadModal({
   // Granularity is auto-determined — no state needed.
   const pstGranularity = autoGranularity(scope, folderPaths, contentType);
 
-  // Auto-deselect PST when the current selection can no longer produce
-  // one (OneDrive-only workload checked, or individual items picked
-  // without a folderPath selection).
-  useEffect(() => {
-    if (exportFormat === 'PST' && !hasPstCompatibleWorkload(scope, workloads, folderPaths, itemIds.length, isArchive)) {
-      setExportFormat(DEFAULT_FORMAT[contentType]);
-    }
-  }, [scope, workloads, contentType, exportFormat, folderPaths, itemIds.length, isArchive]);
+  const exportFormat = requestedFormat === 'PST' &&
+    !hasPstCompatibleWorkload(scope, workloads, folderPaths, itemIds.length, isArchive)
+    ? DEFAULT_FORMAT[contentType] : requestedFormat;
 
   // Contact folder subgroup state. Populated only when Contacts is checked
   // and scope === 'all' for a single-snapshot export. Default = all checked
@@ -261,7 +260,8 @@ export function DownloadModal({
   const [selectedContactFolders, setSelectedContactFolders] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!isOpen || contentType !== 'chats' || !resourceId) return;
+    if (contentType !== 'chats' || !resourceId) return;
+    let current = true;
     const t = setTimeout(async () => {
       try {
         const est = await RecoveryService.estimateChatExport({
@@ -271,61 +271,57 @@ export function DownloadModal({
           exportFormat: exportFormat as 'HTML' | 'JSON' | 'PDF',
           includeAttachments,
         });
-        setEstimate(est);
+        if (current) setEstimate(est);
       } catch {
-        setEstimate(null);
+        if (current) setEstimate(null);
       }
     }, 300);
-    return () => clearTimeout(t);
-  }, [isOpen, contentType, resourceId, threadPath, chatId, itemIds, exportFormat, includeAttachments, snapshotIds]);
+    return () => { current = false; clearTimeout(t); };
+  }, [contentType, resourceId, threadPath, chatId, itemIds, exportFormat, includeAttachments, snapshotIds]);
 
-  // Fetch the per-snapshot contact folder list when Contacts is selected
-  // for a Download-all export. Re-fetch on workload toggle / scope change.
+  const contactsSnapshot = scope === 'all' && workloads.has('Contacts') && snapshotIds.length === 1
+    ? snapshotIds[0] : null;
   useEffect(() => {
-    if (
-      isOpen
-      && workloads.has('Contacts')
-      && scope === 'all'
-      && snapshotIds.length === 1
-    ) {
-      SnapshotService.listContactFolders(snapshotIds[0])
-        .then(folders => {
-          setContactFolders(folders);
-          setSelectedContactFolders(new Set(folders));
-        })
-        .catch(() => {
-          setContactFolders([]);
-          setSelectedContactFolders(new Set());
-        });
-    } else {
-      setContactFolders([]);
-      setSelectedContactFolders(new Set());
-    }
-  }, [isOpen, workloads, scope, snapshotIds]);
-
-  // Reset per-submission state on each open — component stays mounted
-  // across close/open cycles, so error / downloading / progress / the
-  // Entra selection would otherwise leak from the previous run.
-  useEffect(() => {
-    if (isOpen) {
-      setError(null);
-      setDownloading(false);
-      setEntraSelection(null);
-    }
-  }, [isOpen]);
+    if (!contactsSnapshot) return;
+    let current = true;
+    SnapshotService.listContactFolders(contactsSnapshot)
+      .then(folders => {
+        if (!current) return;
+        setContactFolders(folders);
+        setSelectedContactFolders(new Set(folders));
+      })
+      .catch(() => {
+        if (!current) return;
+        setContactFolders([]);
+        setSelectedContactFolders(new Set());
+      });
+    return () => { current = false; };
+  }, [contactsSnapshot]);
 
   // A request can finish after close/reopen. Always hand its job to the
   // background store, but only let the owning session change modal state.
   const pollGenRef = useRef(0);
-  useEffect(() => { pollGenRef.current += 1; }, [isOpen]);
   useEffect(() => () => { pollGenRef.current += 1; }, []);
 
-  if (!isOpen) return null;
 
   const formats = EXPORT_FORMATS[contentType] || [];
 
+  const resetFolders = () => {
+    setContactFolders([]);
+    setSelectedContactFolders(new Set());
+  };
+  const setScope = (next: Scope) => {
+    if (next !== scope) resetFolders();
+    if (!hasPstCompatibleWorkload(next, workloads, folderPaths, itemIds.length, isArchive)
+        && requestedFormat === 'PST') setExportFormat(DEFAULT_FORMAT[contentType]);
+    changeScope(next);
+  };
   const toggleWorkload = (w: DownloadWorkload) => {
-    setWorkloads(prev => toggleSelection(prev, w));
+    if (w === 'Contacts') resetFolders();
+    const next = toggleSelection(workloads, w);
+    if (!hasPstCompatibleWorkload(scope, next, folderPaths, itemIds.length, isArchive)
+        && requestedFormat === 'PST') setExportFormat(DEFAULT_FORMAT[contentType]);
+    setWorkloads(next);
   };
 
   const itemLabel = (() => {

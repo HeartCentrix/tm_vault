@@ -1,12 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { authService } from '../services/auth';
 import './Auth.css';
 
 export default function Signin() {
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const handled = useRef(false);
+  const [loading, setLoading] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !!params.get('code') && !params.get('error');
+  });
+  const [error, setError] = useState(() => {
+    const failure = new URLSearchParams(window.location.search).get('error');
+    return failure ? `Microsoft login error: ${failure}` : '';
+  });
 
   const handleMicrosoftLogin = async () => {
     setLoading(true);
@@ -23,19 +30,16 @@ export default function Signin() {
 
   // Handle OAuth callback when redirected back
   useEffect(() => {
+    if (handled.current) return;
+    handled.current = true;
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     const state = params.get('state') || undefined;
     const authError = params.get('error');
 
-    if (authError) {
-      setError(`Microsoft login error: ${authError}`);
-      return;
-    }
-
-    if (code) {
+    if (code || authError) window.history.replaceState({}, '', window.location.pathname);
+    if (code && !authError) {
       (async () => {
-        setLoading(true);
         try {
           await authService.handleOAuthCallback(code, state);
           // Tokens are stored - try to get user info but don't block navigation

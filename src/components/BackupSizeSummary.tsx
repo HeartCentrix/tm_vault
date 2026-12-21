@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useRequest } from '../hooks/useRequest';
+import { useMemo, useState } from 'react';
 import { SnapshotService, type StorageSummary } from '../services/snapshot';
 import { backupTooltip } from '../utils/backupTooltip';
 import './BackupSizeSummary.css';
@@ -49,25 +50,9 @@ function fmtLongDate(d: Date): string {
 export default function BackupSizeSummary({ summary: passed, resourceId }: Props) {
   const [hover, setHover] = useState<{ index: number; style: ReturnType<typeof backupTooltip> } | null>(null);
   const hoverIdx = hover?.index;
-  const [fetched, setFetched] = useState<StorageSummary | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  // If the parent didn't pre-load the summary, fetch it ourselves.
-  useEffect(() => {
-    if (passed || !resourceId) return;
-    let cancelled = false;
-    setErr(null);
-    // Drop the previous resource's numbers immediately. Without this,
-    // a failed fetch for the newly-selected account (e.g. backend
-    // restarting) left the PRIOR account's total on screen — jrue's
-    // 140.8 GiB rendered under jlucas's header (2026-07-14).
-    setFetched(null);
-    SnapshotService.getStorageSummary(resourceId)
-      .then((s) => { if (!cancelled) setFetched(s); })
-      .catch((e) => { if (!cancelled) setErr(String(e?.message ?? e)); });
-    return () => { cancelled = true; };
-  }, [passed, resourceId]);
-
+  const request = useMemo(() => !passed && resourceId
+    ? () => SnapshotService.getStorageSummary(resourceId) : null, [passed, resourceId]);
+  const { data: fetched, error: err } = useRequest(request);
   const summary = passed ?? fetched;
 
   const { series, yMax } = useMemo(() => {

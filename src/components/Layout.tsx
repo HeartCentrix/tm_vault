@@ -21,7 +21,7 @@ export default function Layout() {
   const drawer = useRef<HTMLDialogElement>(null);
 
   const location = useLocation();
-  const [selectedSource, setSelectedSource] = useState<DataSourceType | null>(() => {
+  const [source, setSelectedSource] = useState<DataSourceType | null>(() => {
     const raw = localStorage.getItem('selected_datasource');
     if (!raw) return null;
     try {
@@ -36,19 +36,17 @@ export default function Layout() {
   });
   const [isAddSourceModalOpen, setIsAddSourceModalOpen] = useState(false);
 
-  // Sync selectedSource from URL (e.g. when navigating from Tenants page)
+  // A delayed lookup for an earlier route must never relabel this tenant.
+  const [, tenantId, serviceType] = location.pathname.match(/^\/tenants\/([^/]+)\/([^/]+)/) ?? [];
+  const selectedSource = source?.id === tenantId && source?.type === serviceType ? source : null;
   useEffect(() => {
-    const match = location.pathname.match(/^\/tenants\/([^/]+)\/([^/]+)/);
-    if (!match) {
-      setSelectedSource(null);
-      return;
-    }
-    const [, tenantId, serviceType] = match;
-    getDataSources().then((sources) => {
-      const found = sources.find((s) => s.id === tenantId && s.type === serviceType);
-      if (found) setSelectedSource(found);
+    if (!tenantId || !serviceType) return;
+    let active = true;
+    getDataSources().then(sources => {
+      if (active) setSelectedSource(sources.find(s => s.id === tenantId && s.type === serviceType) ?? null);
     }).catch(console.error);
-  }, [location.pathname]);
+    return () => { active = false; };
+  }, [tenantId, serviceType]);
 
   return (
     <>
