@@ -6,12 +6,19 @@ import {
   type ContentSnapshotsResponse, type CalendarSelectionScope, type SnapshotItemDetail,
 } from '../services/snapshot';
 import { type RecoveryItem } from '../services/recovery';
+import { RecoverySearch, useRecoverySearch } from '../hooks/useRecoverySearch';
+import { matchesText, matchesRecoveryRow } from '../utils/recoverySearch';
 import { actionPoint, pointTimeline } from '../utils/recoveryPoint';
 import { pageCoverage, selectLoadedRows } from '../utils/pageSelection';
 import { initialChatSelection } from '../utils/chatSelection';
 import { walkAllPages } from '../utils/folderWalk';
 import { folderChecks, toggleFolderRoot, folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
 
+// These views load their own rows and folders. Never send their search to the default mail tab.
+const DEDICATED_RECOVERY_VIEWS = new Set([
+  'sharepoint_site', 'power_bi', 'entra_directory', 'azure_vm', 'azure_sql',
+  'azure_postgresql', 'azure_postgresql_single', 'm365_group', 'teams_channel', 'entra_group',
+]);
 const NO_FOLDERS: Set<string> = new Set();
 const inactiveFolder = { checked: false, partial: false, inherited: false };
 const inheritedHint = 'Included by a parent folder. Clear the parent to select folders separately.';
@@ -2088,6 +2095,7 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
   // and the backend gets the right calendar-source scope.
   onCalendarFilterChange?: (paths: string[]) => void;
 }) {
+  const query = React.useContext(RecoverySearch);
   const [allEvents, setAllEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(false);
   // Rollup while the multi-page event walk is in flight (35,026 events on
@@ -2287,8 +2295,8 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
   const visibleEvents = useMemo(() => allEvents.filter(e => {
     if (activeFilters.size > 0 && !activeFilters.has(e.eventType)) return false;
     if (activeCalendarFilters.size > 0 && (!e.folderPath || !activeCalendarFilters.has(e.folderPath))) return false;
-    return true;
-  }), [allEvents, activeFilters, activeCalendarFilters]);
+    return matchesText(query, e.subject, e.name, e.location, e.organizer, e.organizerEmail);
+  }), [allEvents, activeFilters, activeCalendarFilters, query]);
 
   // Notify parent of the current selection SCOPE so Download / Recover can
   // target exactly these events. Not a raw id list: enumerating 35,026 ids
@@ -2297,8 +2305,8 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
   // calendarSelectionScope keeps ids while they fit and otherwise hands the
   // backend the calendar folder paths to resolve itself.
   const filteredScope = useMemo(
-    () => calendarSelectionScope(visibleEvents, { typeFiltered: activeFilters.size > 0 }),
-    [visibleEvents, activeFilters],
+    () => calendarSelectionScope(visibleEvents, { typeFiltered: !!query || activeFilters.size > 0 }),
+    [visibleEvents, activeFilters, query],
   );
   useEffect(() => {
     if (!onFilteredScopeChange) return;
@@ -2322,8 +2330,9 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
   // event-type or browsing all events.
   useEffect(() => {
     if (!onCalendarFilterChange) return;
-    onCalendarFilterChange(Array.from(activeCalendarFilters));
-  }, [activeCalendarFilters, onCalendarFilterChange]);
+    // A folder path would also include events excluded by text or type.
+    onCalendarFilterChange(query || activeFilters.size ? [] : Array.from(activeCalendarFilters));
+  }, [query, activeFilters, activeCalendarFilters, onCalendarFilterChange]);
 
   // "Has the user narrowed the grid?" — the only thing that turns the
   // filtered view into a selection the toolbar may act on. Reported
@@ -2389,6 +2398,7 @@ function CalendarMonthView({ snapshotId, selectedItems, onItemCheck, onFilteredS
     <div className="cal-full-view">
       {/* Left: Filter sidebar */}
       <div className="cal-filter-sidebar">
+        {query && !loading && <div role="status">{visibleEvents.length.toLocaleString()} matching event{visibleEvents.length === 1 ? '' : 's'}</div>}
         <div className="cal-filter-header">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width:14,height:14}}>
             <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/>
@@ -3470,6 +3480,7 @@ function SharePointView({
   onSelectAll: (ids: string[], checked: boolean) => void;
   siteSelection?: SiteSelection;
 }) {
+  const query = React.useContext(RecoverySearch);
   const [view, setView] = useState<'content' | 'subsites'>('content');
 
   // Latest COMPLETED snapshot for this site — holds the captured files.
@@ -3561,12 +3572,16 @@ function SharePointView({
   const countUnder = useCallback((path: string) => spFolders.reduce(
     (n, f) => n + (isCovered(f.path, [path]) ? f.count ?? 0 : 0), 0), [spFolders]);
 
+  const rowsRequest = useRef(0);
   // The open folder's rows, page by page (catalogs: every row under the list).
   useEffect(() => {
+    rowsRequest.current++;
+    setMoreLoading(false);
     if (view !== 'content' || !latestId || spPath.length === 0) { setRows([]); setRowsTotal(0); return; }
     let cancelled = false;
     setItemsLoading(true);
-    SnapshotService.listSnapshotFiles(latestId, 1, SP_PAGE, undefined,
+    setItemsError(null);
+    SnapshotService.listSnapshotFiles(latestId, 1, SP_PAGE, query,
       { folder: currentPrefix, recursive: listIsCatalog })
       .then(data => {
         if (cancelled) return;
@@ -3576,19 +3591,21 @@ function SharePointView({
       .catch(err => { if (!cancelled) { setItemsError(err.message || 'Failed to load files'); setRows([]); } })
       .finally(() => { if (!cancelled) setItemsLoading(false); });
     return () => { cancelled = true; };
-  }, [view, latestId, currentPrefix, listIsCatalog, spPath.length, onRows]);
+  }, [view, latestId, currentPrefix, listIsCatalog, spPath.length, onRows, query]);
 
   const loadMore = () => {
     if (!latestId || moreLoading) return;
     setMoreLoading(true);
-    SnapshotService.listSnapshotFiles(latestId, rowsPage + 1, SP_PAGE, undefined,
+    const request = rowsRequest.current;
+    SnapshotService.listSnapshotFiles(latestId, rowsPage + 1, SP_PAGE, query,
       { folder: currentPrefix, recursive: listIsCatalog })
       .then(data => {
+        if (request !== rowsRequest.current) return;
         setRows(prev => [...prev, ...(data.content || [])]); setRowsPage(p => p + 1);
         onRows?.(data.content || []);
       })
-      .catch(err => setItemsError(err.message || 'Failed to load files'))
-      .finally(() => setMoreLoading(false));
+      .catch(err => { if (request === rowsRequest.current) setItemsError(err.message || 'Failed to load files'); })
+      .finally(() => { if (request === rowsRequest.current) setMoreLoading(false); });
   };
 
   // What shows at the current level: at the root each library/list is a folder row (from its
@@ -3599,7 +3616,7 @@ function SharePointView({
       const names = new Set<string>();
       for (const it of lists) {
         const listName = String(it.name || '').trim();
-        if (!listName || !(it.folderPath || '').startsWith(spPrefix)) continue;
+        if (!listName || !matchesText(query, listName) || !(it.folderPath || '').startsWith(spPrefix)) continue;
         names.add(listName);
         const ed = it.metadata || {};
         meta[listName] = { lastModified: ed.last_modified || (ed.raw && ed.raw.lastModifiedDateTime) || it.createdAt || undefined, source: 'list' };
@@ -3611,14 +3628,15 @@ function SharePointView({
       for (const f of spFolders) {
         if (!f.path.startsWith(currentPrefix + '/')) continue;
         const seg = f.path.slice(currentPrefix.length + 1).split('/')[0];
-        if (seg) subs.add(seg);
+        if (seg && matchesText(query, seg)) subs.add(seg);
       }
     }
     return { displayRows: items, displayFolders: Array.from(subs).sort((a, b) => a.localeCompare(b)), folderMeta: meta };
-  }, [lists, spFolders, items, spPrefix, spPath, currentPrefix, listIsCatalog]);
+  }, [lists, spFolders, items, spPrefix, spPath, currentPrefix, listIsCatalog, query]);
 
   // Subsites = live Graph lookup. Doesn't depend on snapshots.
-  const [subsites, setSubsites] = useState<any[]>([]);
+  const [allSubsites, setSubsites] = useState<any[]>([]);
+  const subsites = allSubsites.filter(sub => matchesText(query, sub.displayName, sub.webUrl));
   const [subsitesLoading, setSubsitesLoading] = useState(false);
   const [subsitesError, setSubsitesError] = useState<string | null>(null);
 
@@ -3635,12 +3653,14 @@ function SharePointView({
   // page and subfolder); at the root it ticks every library. Never just the loaded rows.
   const ticked = siteSelection?.ticked ?? NO_FOLDERS;
   const levelPaths = spPath.length === 0 ? displayFolders.map(name => `${spPrefix}/${name}`) : [currentPrefix];
-  const allChecked = levelPaths.length > 0 && levelPaths.every(path => isCovered(path, ticked));
+  const filesOnly = !!query && spPath.length > 0;
+  const allChecked = filesOnly ? displayRows.length > 0 && displayRows.every(row => selectedItems.has(row.id))
+    : levelPaths.length > 0 && levelPaths.every(path => isCovered(path, ticked));
   const toggleLevel = (checked: boolean) => {
-    if (!siteSelection) { onSelectAll(displayRows.map(i => i.id), checked); return; }
+    if (!siteSelection || (query && spPath.length)) { onSelectAll(displayRows.map(i => i.id), checked); return; }
     for (const path of levelPaths) if (isCovered(path, ticked) !== checked) siteSelection.onTick(path);
   };
-  const levelCount = spPath.length === 0 ? levelPaths.reduce((n, p) => n + countUnder(p), 0) : countUnder(currentPrefix) || rowsTotal;
+  const levelCount = filesOnly ? displayRows.length : spPath.length === 0 ? levelPaths.reduce((n, p) => n + countUnder(p), 0) : countUnder(currentPrefix) || rowsTotal;
 
   // Pick the column grid for the current folder:
   //   1. If the current list's template has a curated CATALOG_COLUMNS
@@ -3733,7 +3753,7 @@ function SharePointView({
             ) : itemsError ? (
               <div className="pbi-empty"><p>{itemsError}</p></div>
             ) : (displayFolders.length + displayRows.length) === 0 ? (
-              <div className="pbi-empty"><p>No items captured in this snapshot yet.</p></div>
+              <div className="pbi-empty"><p>{query ? 'No matching items here.' : 'No items captured in this snapshot yet.'}</p></div>
             ) : (
               <div className="od-list">
                 <div
@@ -3749,8 +3769,8 @@ function SharePointView({
                         checked={allChecked}
                         disabled={levelCount === 0}
                         onChange={e => toggleLevel(e.target.checked)}
-                        aria-label={`Select all ${levelCount.toLocaleString()} items here, subfolders included`}
-                        title={`Select all ${levelCount.toLocaleString()} items here, subfolders included`}
+                        aria-label={filesOnly ? 'Select loaded matching files' : `Select all ${levelCount.toLocaleString()} items here, subfolders included`}
+                        title={filesOnly ? 'Select loaded matching files' : `Select all ${levelCount.toLocaleString()} items here, subfolders included`}
                       />
                     </div>
                     <div className="od-th od-th-name">Name</div>
@@ -3945,7 +3965,7 @@ function SharePointView({
             ) : subsitesError ? (
               <div className="pbi-empty"><p>{subsitesError}</p></div>
             ) : subsites.length === 0 ? (
-              <div className="pbi-empty"><p>No subsites under this site.</p></div>
+              <div className="pbi-empty"><p>{query ? 'No matching subsites.' : 'No subsites under this site.'}</p></div>
             ) : (
               <div className="od-list">
                 <div className="od-table">
@@ -4025,8 +4045,9 @@ const AZURE_DB_TAB_LABELS: Record<AzureDbTab, string> = {
 
 // ── Configuration tab helpers — format fields from the captured JSON.
 function AzureDbConfiguration({ raw, snapshotId, itemId }: { raw: any; snapshotId: string; itemId: string | null }) {
+  const query = React.useContext(RecoverySearch);
   const copy = (v: string) => navigator.clipboard?.writeText(v);
-  const Row = ({ label, value, copyable, link }: { label: string; value: React.ReactNode; copyable?: string; link?: boolean }) => (
+  const Row = ({ label, value, copyable, link }: { label: string; value: React.ReactNode; copyable?: string; link?: boolean }) => !matchesText(query, label, value) ? null : (
     <div className="az-db-field">
       <span className="az-db-field-label">{label}</span>
       <span className={`az-db-field-val${link ? ' az-db-link' : ''}`}>
@@ -5403,6 +5424,7 @@ function GroupTeamsView({
   activeTab?: GroupTab;
   onTabChange?: (next: GroupTab) => void;
 }) {
+  const query = React.useContext(RecoverySearch);
   const [internalTab, setInternalTab] = useState<GroupTab>('site');
   const activeTab: GroupTab = controlledTab ?? internalTab;
   const setActiveTab = (next: GroupTab) => {
@@ -5488,19 +5510,19 @@ function GroupTeamsView({
   const postsInThread = useMemo(() => {
     if (!selectedThreadId) return [];
     return mailPosts
-      .filter(p => (p.metadata?.threadId || '') === selectedThreadId)
+      .filter(p => (p.metadata?.threadId || '') === selectedThreadId && matchesRecoveryRow(query, p))
       .sort((a, b) => {
         const ta = parseAsUtc(a.metadata?.raw?.receivedDateTime || a.metadata?.raw?.sentDateTime || a.createdAt)?.getTime() ?? 0;
         const tb = parseAsUtc(b.metadata?.raw?.receivedDateTime || b.metadata?.raw?.sentDateTime || b.createdAt)?.getTime() ?? 0;
         return tb - ta;
       });
-  }, [mailPosts, selectedThreadId]);
+  }, [mailPosts, selectedThreadId, query]);
 
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   useEffect(() => { setSelectedPostId(null); }, [selectedThreadId]);
   useEffect(() => {
     if (activeTab !== 'mail') return;
-    if (!selectedPostId && postsInThread.length) setSelectedPostId(postsInThread[0].id);
+    if (postsInThread.length && !postsInThread.some(p => p.id === selectedPostId)) setSelectedPostId(postsInThread[0].id);
   }, [activeTab, postsInThread, selectedPostId]);
   const selectedPost = useMemo(
     () => postsInThread.find(p => p.id === selectedPostId) || null,
@@ -5550,17 +5572,17 @@ function GroupTeamsView({
   const messagesInChannel = useMemo(() => {
     if (!selectedChannel) return [];
     return channelMessages
-      .filter(m => (m.metadata?.channelName || (m.folderPath || '').split('/').pop()) === selectedChannel)
+      .filter(m => matchesRecoveryRow(query, m) && (m.metadata?.channelName || (m.folderPath || '').split('/').pop()) === selectedChannel)
       .sort((a, b) => {
         const ta = parseAsUtc(a.metadata?.raw?.createdDateTime || a.createdAt)?.getTime() ?? 0;
         const tb = parseAsUtc(b.metadata?.raw?.createdDateTime || b.createdAt)?.getTime() ?? 0;
         return tb - ta;
       });
-  }, [channelMessages, selectedChannel]);
+  }, [channelMessages, selectedChannel, query]);
 
   useEffect(() => {
     if (activeTab !== 'channels') return;
-    if (!selectedMessageId && messagesInChannel.length) setSelectedMessageId(messagesInChannel[0].id);
+    if (messagesInChannel.length && !messagesInChannel.some(m => m.id === selectedMessageId)) setSelectedMessageId(messagesInChannel[0].id);
   }, [activeTab, messagesInChannel, selectedMessageId]);
 
   const selectedMessage = useMemo(
@@ -5609,7 +5631,7 @@ function GroupTeamsView({
           {loading ? (
             <div className="loading-container"><div className="spinner" /><p>Loading messages...</p></div>
           ) : messagesInChannel.length === 0 ? (
-            <div className="pbi-empty"><p>No messages in this channel.</p></div>
+            <div className="pbi-empty"><p>{query ? 'No matching messages in this channel.' : 'No messages in this channel.'}</p></div>
           ) : (
             <div className="items-list">
               {messagesInChannel.map((m: any) => {
@@ -5724,7 +5746,7 @@ function GroupTeamsView({
             </div>
             <div className="item-list">
               {items
-                .filter(i => (i.itemType || '').toUpperCase() === 'GROUP_MEMBER')
+                .filter(i => (i.itemType || '').toUpperCase() === 'GROUP_MEMBER' && matchesRecoveryRow(query, i))
                 .map(m => {
                   const raw = m.metadata?.raw || {};
                   const display = m.name || raw.displayName || '(unknown)';
@@ -6125,6 +6147,7 @@ function EntraDirectoryView({
   onToggleItem: (id: string) => void;
   onSelectAll: (ids: string[], checked: boolean) => void;
 }) {
+  const query = React.useContext(RecoverySearch);
   const [activeTab, setActiveTab] = useState<EntraTab>('users');
 
   const latestSnapshot = useMemo(() => {
@@ -6163,8 +6186,8 @@ function EntraDirectoryView({
   }, [items]);
 
   const visibleItems = useMemo(
-    () => items.filter(i => i.itemType === ENTRA_TAB_TYPES[activeTab]),
-    [items, activeTab],
+    () => items.filter(i => i.itemType === ENTRA_TAB_TYPES[activeTab] && matchesRecoveryRow(query, i)),
+    [items, activeTab, query],
   );
 
   // ── Users tab: classify ENTRA_DIR_USER rows into mailbox buckets by
@@ -6204,7 +6227,7 @@ function EntraDirectoryView({
 
   const usersByCategory = useMemo(() => {
     const out: Record<UserCategory, any[]> = { user: [], shared: [], room: [], equipment: [] };
-    const userRows = items.filter(i => i.itemType === 'ENTRA_DIR_USER');
+    const userRows = items.filter(i => i.itemType === 'ENTRA_DIR_USER' && matchesRecoveryRow(query, i));
     for (const u of userRows) {
       const raw = u.metadata?.raw || {};
       const email = String(raw.mail || raw.userPrincipalName || '').toLowerCase();
@@ -6215,7 +6238,7 @@ function EntraDirectoryView({
       out[c].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
     }
     return out;
-  }, [items, mailboxTypeByEmail]);
+  }, [items, mailboxTypeByEmail, query]);
 
   const usersInCategory = usersByCategory[userCategory];
 
@@ -7106,8 +7129,7 @@ export default function Recovery() {
 
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
 
-  // Toolbar
-  const [searchQuery, setSearchQuery] = useState('');
+
 
   // Search box -> server query, debounced; a new query restarts at page 1.
   useEffect(() => {
@@ -7323,27 +7345,11 @@ export default function Recovery() {
     setSelectedSnapshotId(id);
   }, [tabSnapshots, activeContentType]);
 
-  // Debounce the search box so we don't refetch on every keystroke. 300ms
-  // strikes a reasonable balance between responsiveness and request volume
-  // on typical typing speeds.
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
-    return () => clearTimeout(t);
-  }, [searchQuery]);
-
-  // Does the search term still narrow the ITEM list, or only the left
-  // rail? Clicking a chat thread out of a set of search hits used to
-  // wipe the search box (Recovery.tsx, chats branch of the folder-name
-  // button) so the user could read the whole conversation instead of
-  // just the matching messages — and lost their filtered thread list
-  // with it, one result at a time (QA TMV-011). Keeping the term but
-  // dropping it from the ITEMS query gets both: the rail stays filtered
-  // on "certificate", the opened thread shows every message. Any edit
-  // to the box re-arms it.
-  const [searchNarrowsItems, setSearchNarrowsItems] = useState(true);
-  useEffect(() => { setSearchNarrowsItems(true); }, [searchQuery]);
-  const itemSearch = searchNarrowsItems ? debouncedSearch : '';
+  const search = useRecoverySearch(JSON.stringify([
+    tenantId, selectedResource?.id, activeContentType, archiveSelected, groupTeamsTab, searchParams.get('tab'),
+  ]));
+  const debouncedSearch = search.applied;
+  const itemSearch = search.query;
 
   // Fresh load: any time the underlying filter (snapshot / tab / folder /
   // search) changes, reset to page 1, kill any in-flight older fetch via
@@ -7369,7 +7375,8 @@ export default function Recovery() {
       setItemsLoading(waiting);
     }
 
-    if (missingTab || !selectedSnapshotId || !selectedResource || !activeContentType) {
+    if (missingTab || !selectedSnapshotId || !selectedResource || !activeContentType
+        || DEDICATED_RECOVERY_VIEWS.has(selectedResource.kind)) {
       // Bump the request key so an in-flight fetch for the view being
       // torn down can't land later and repopulate the cleared list.
       clearItems(false);
@@ -7828,7 +7835,7 @@ export default function Recovery() {
     // single source of truth for that value now. Resetting would
     // clobber a restored folder when the user presses browser back.
 
-    if (activeContentType === 'calendar') {
+    if (activeContentType === 'calendar' || !selectedResource || DEDICATED_RECOVERY_VIEWS.has(selectedResource.kind)) {
       stopFolderLoad();
       return;
     }
@@ -8119,7 +8126,8 @@ export default function Recovery() {
   // Its "clear" (drill in / out) also drops the folder ticks.
   const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
     setSelectedItems(checked ? new Set(ids) : new Set());
-    if (!checked) { setSiteFolderSelected(new Set()); setFolderExcludedIds(new Set()); }
+    setSiteFolderSelected(new Set());
+    setFolderExcludedIds(new Set());
   }, []);
 
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -8156,10 +8164,6 @@ export default function Recovery() {
 
   const handleRecover = () => {
     if (!selectedSnapshotId) return;
-    // Record whether the calendar-tab selection is explicit per-event
-    // ticks BEFORE the scope hydration below rewrites selectedItems —
-    // the modal's folderPaths forwarding keys off this.
-    setCalendarTicksExplicit(activeContentType === 'calendar' && selectedItems.size > 0);
     // Azure DB resources open a dedicated modal — restoring rebuilds
     // the whole database, so content-type selection (Config/Database/
     // Schema) doesn't matter and we don't require items to be ticked.
@@ -8188,10 +8192,6 @@ export default function Recovery() {
         return;
       }
       setInlineDownloadError(null);
-      // Only the id form goes into selectedItems; the folder-path form is
-      // forwarded to RestoreModal as `folderPaths` (same shape the generic
-      // folder-checkbox path below already uses).
-      setSelectedItems(new Set(calendarScope.itemIds));
       setRestoreModalOpen(true);
       return;
     }
@@ -8233,21 +8233,9 @@ export default function Recovery() {
   // ``folderPaths`` so PST export becomes available and the backend
   // produces one PST per selected source-calendar.
   const [selectedCalendarPaths, setSelectedCalendarPaths] = useState<string[]>([]);
-  // Captured at Download/Recover click time, BEFORE the handlers hydrate
-  // selectedItems from the sidebar's filter scope: true means the
-  // calendar-tab selection is the user's own per-event ticks. Explicit
-  // ticks must be honoured exactly — forwarding the sidebar's calendar
-  // paths alongside them makes the backend resolver re-expand whole
-  // calendars and export/restore far more than the user picked.
-  const [calendarTicksExplicit, setCalendarTicksExplicit] = useState(false);
-
   const handleDownload = () => {
     if (!selectedSnapshotId) return;
     setDownloadError(null);
-    // Same capture as handleRecover: must run before the calendar scope
-    // hydration below rewrites selectedItems.
-    setCalendarTicksExplicit(activeContentType === 'calendar' && selectedItems.size > 0);
-
     // Azure DB gets its own download path — the generic DownloadModal
     // can't emit per-tab formats (config → JSON, table → CSV, schema →
     // original extension, multi-select → ZIP with folder structure).
@@ -8294,7 +8282,6 @@ export default function Recovery() {
         setInlineDownloadError(calendarScope.error);
         return;
       }
-      setSelectedItems(new Set(calendarScope.itemIds));
     }
     // Reset any previous inline error so the user gets a clean slate
     // for each new click.
@@ -8584,7 +8571,7 @@ export default function Recovery() {
                   // "chats/Vinay Chauhan" and "/Inbox/Subfolder").
                   const q = debouncedSearch.toLowerCase();
                   const visibleFolders = q
-                    ? folders.filter(f => f.path && f.path.toLowerCase().includes(q))
+                    ? folders.filter(f => f.path && matchesText(q, f.path, f.displayName))
                     : folders.filter(f => f.path);
 
                   // OneDrive is handled by its own dedicated branch
@@ -8659,7 +8646,7 @@ export default function Recovery() {
                                 // filtered, the thread opens in full, and
                                 // typing in the box re-arms it.
                                 if (activeContentType === 'chats') {
-                                  setSearchNarrowsItems(false);
+                                  search.openConversation();
                                 }
                                 setArchiveSelected(false);
                                 patchSearchParams(isChats && folder.chatId
@@ -9287,6 +9274,7 @@ export default function Recovery() {
             return !isAzureVm && (showForM365 || showForKind || showForAzureDb);
           }
           const showSearch = shouldShowSearch();
+          const searchPending = showSearch && search.draft.trim() !== search.applied;
           // Azure DB Configuration has a single implicit target
           // (the config JSON) — let Download work without the
           // user ticking anything. Same rationale for the VM
@@ -9389,33 +9377,27 @@ export default function Recovery() {
               // sends item ids only, so acting now would export part of the folder).
               selectedCount={selectionPending.length ? 0 : selectionScope.count}
               downloadError={inlineDownloadError || downloadError}
-              downloadDisabled={!point || inlineDownloadRunning || selectionPending.length > 0}
-              recoverDisabled={!point || toolbarIsChat || groupMailTab || selectionPending.length > 0}
+              downloadDisabled={searchPending || !point || inlineDownloadRunning || selectionPending.length > 0}
+              recoverDisabled={searchPending || !point || toolbarIsChat || groupMailTab || selectionPending.length > 0}
               // Microsoft refuses app-only creation of group conversation threads (403), so a
               // restore cannot work; Download still exports them.
               recoverNote={groupMailTab ? 'Group conversations can be downloaded, not restored' : undefined}
               allowEmptyDownload={allowEmptyDownload}
               allowEmptyRecover={allowEmptyRecover}
-              searchValue={showSearch ? searchQuery : undefined}
-              onSearchChange={showSearch ? setSearchQuery : undefined}
-              // The magnifier looked broken because it did
-              // literally nothing — search is debounced, so by
-              // the time anyone clicked it the results were
-              // already on screen (QA TMV-032). Make it flush the
-              // pending debounce instead: pressing Enter or
-              // clicking it now applies the current text
-              // immediately rather than 300 ms later, which is a
-              // real (if small) behaviour a user can feel.
-              onSearchSubmit={showSearch ? () => {
-                setSearchNarrowsItems(true);
-                setDebouncedSearch(searchQuery.trim());
-              } : undefined}
-              searchPlaceholder="Search"
+              searchValue={showSearch ? search.draft : undefined}
+              onSearchChange={showSearch ? search.edit : undefined}
+              onSearchSubmit={showSearch ? search.submit : undefined}
+              searchPlaceholder={isAzureDb ? 'Search configuration fields'
+                : kind === 'entra_directory' ? 'Search directory records'
+                : kind === 'sharepoint_site' ? 'Search this folder'
+                : activeContentType === 'calendar' ? 'Search events'
+                : activeContentType === 'chats' ? 'Search conversations and messages'
+                : archiveSelected ? 'Search archive' : 'Search this view'}
             />
           );
         })()}
 
-        {renderResourceContent()}
+        <RecoverySearch.Provider value={itemSearch}>{renderResourceContent()}</RecoverySearch.Provider>
       </>
     );
   }
@@ -9763,23 +9745,13 @@ export default function Recovery() {
         // toolbar Recover button so the user can't even open the
         // modal (which would just show the unsupported screen).
         const isChatRestoreUnsupported = effectiveContentType === 'chats';
-        // Calendar tab, selection too large to enumerate: calendarScope
-        // carries the folder paths the backend resolves itself
-        // (shared.folder_resolver, sibling-snapshot aware) and selectedItems
-        // is deliberately EMPTY, so this replaces the id list rather than
-        // widening it. Non-null only in that case — the backend ORs
-        // item_ids with the folder clauses, so handing it both would pull
-        // every event in the calendar on top of the ticked ones.
-        const calendarFolderScope =
-          activeContentType === 'calendar'
-          // Explicit per-event ticks (captured at click time, before the
-          // handlers hydrate selectedItems) replace the sidebar scope
-          // entirely — never forward its paths alongside them.
-          && !calendarTicksExplicit
-          && !calendarScope.error
-          && calendarScope.folderPaths.length > 0
-            ? calendarScope.folderPaths
-            : null;
+        // Opening a modal must never turn a filter into explicit ticks.
+        // Otherwise, cancelling it and refining the search retains old IDs.
+        const useCalendarFilter = activeContentType === 'calendar' && !selectedItems.size
+          && calendarFilterActive && !calendarScope.error;
+        const calendarFolderScope = useCalendarFilter && calendarScope.folderPaths.length
+          ? calendarScope.folderPaths : null;
+        const explicitIds = useCalendarFilter ? calendarScope.itemIds : Array.from(selectedItems);
         // Un-ticked rows inside ticked folders, minus anything currently
         // ticked (a later select-all / folder re-tick wins over an old
         // un-tick — the resolver subtracts exclusions from the union, so
@@ -9796,7 +9768,7 @@ export default function Recovery() {
         else if (activeContentType !== 'chats' && genericFolderSelected.size > 0) restoreFolderPaths = selectionScope.folderPaths;
         // Sending the ticked folders as paths: only rows picked outside them go as ids. Any other scope
         // (calendar filter, chats, plain picks) keeps today's id list.
-        const pickedIds = restoreFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : Array.from(selectedItems);
+        const pickedIds = restoreFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : explicitIds;
         const downloadFolderPaths: string[] | undefined =
         // Online Archive: export every item in the TICKED folders
         // (folder-level PST). Navigation (archiveFolder) no longer
@@ -9811,14 +9783,14 @@ export default function Recovery() {
           // the N events, not the whole calendar (the PST path
           // drops itemIds when folderPaths is present, the ZIP
           // path unions them — both would return the calendar).
-          : activeContentType === 'calendar' && !calendarTicksExplicit && selectedCalendarPaths.length > 0
+          : useCalendarFilter && selectedCalendarPaths.length > 0
           ? selectedCalendarPaths
           : activeContentType === 'onedrive' && oneDriveFolderSelected.size > 0
           ? selectionScope.folderPaths
           : activeContentType !== 'chats' && genericFolderSelected.size > 0
           ? selectionScope.folderPaths
           : undefined;
-        const downloadIds = downloadFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : Array.from(selectedItems);
+        const downloadIds = downloadFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : explicitIds;
 
         return (
           <>

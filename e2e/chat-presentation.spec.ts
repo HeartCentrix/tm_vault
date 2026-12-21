@@ -408,3 +408,110 @@ test('folder scope returns to primary mail and clearing a parent also clears pri
     snapshotIds: [snapshot], folderPaths: ['/Inbox/Projects'], itemIds: [],
   });
 });
+
+test('scoped search clears between tabs and keeps a conversation rail term separate from its body query', async ({ page }) => {
+  const requests = await fixture(page);
+  await page.goto(routePath);
+  const search = page.locator('.recovery-toolbar-search-input');
+  const messages = () => requests.filter(r => r.path.endsWith('/chats')).at(-1)?.query;
+  await expect(page.locator('.chat-item-text')).toContainText('Message from chat-a');
+  await search.fill('Planning');
+  await search.press('Enter');
+  await expect.poll(() => messages()?.get('search')).toBe('Planning');
+  await page.locator('.folder-item.has-check .folder-name-btn').nth(1).click();
+  await expect(page.locator('.chat-item-text')).toContainText('Message from chat-b');
+  await expect(search).toHaveValue('Planning');
+  expect(messages()?.get('search')).toBeNull();
+  await search.press('Enter');
+  await expect.poll(() => messages()?.get('search')).toBe('Planning');
+  expect(messages()?.get('chatId')).toBe('chat-b');
+  await page.locator('.content-tab').filter({ hasText: 'Mail' }).click();
+  await expect(search).toHaveValue('');
+  await page.locator('.content-tab').filter({ hasText: 'Chats' }).click();
+  await expect(search).toHaveValue('');
+});
+
+test('scoped search never carries a pending primary mailbox query into the archive', async ({ page }) => {
+  await mailboxFixture(page);
+  const searches: string[] = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname.endsWith(archiveSnapshot + '/mail')) searches.push(url.searchParams.get('search') || '');
+  });
+  const search = page.locator('.recovery-toolbar-search-input');
+  await search.fill('Primary');
+  await page.getByTitle('All Exchange Online Archive items').click();
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.email-item-subject').first()).toHaveText('Archived 0');
+  await search.fill('Archived');
+  await search.press('Enter');
+  await expect.poll(() => searches).toEqual(['', 'Archived']);
+});
+
+test('scoped search restores only matching calendar events after reopening confirmation', async ({ page }) => {
+  const requests = await fixture(page);
+  await page.route('**/content-snapshots', route => route.fulfill({ json: {
+    resourceId: resource, snapshotCount: 1,
+    byContent: { calendar: { snapshotId: snapshot, childResourceId: child, itemCount: 2,
+      bytesTotal: 100, createdAt: '2026-11-01T10:00:00Z' } },
+  } }));
+  await page.route('**/snapshots/*/calendar?*', route => route.fulfill({ json: {
+    content: ['Planning', 'Review'].map(subject => ({
+      id: subject, subject, name: subject, snapshotId: snapshot, eventType: 'Meeting',
+      start: '2026-11-01T10:00:00Z', end: '2026-11-01T11:00:00Z', folderPath: 'Calendar/Work',
+    })), totalElements: 2, totalPages: 1,
+  } }));
+  await page.goto(routePath.replace('tab=chats', 'tab=calendar'));
+  await page.locator('.cal-filter-item').filter({ hasText: 'Work' }).locator('input').check({ timeout: 5000 });
+  await page.locator('.recovery-toolbar-btn-recover').click();
+  await page.locator('.modal-close').click();
+  const search = page.locator('.recovery-toolbar-search-input');
+  await search.fill('REVIEW');
+  await search.press('Enter');
+  await expect(page.locator('.cal-filter-sidebar').getByRole('status')).toContainText('1 matching event');
+  await page.locator('.recovery-toolbar-btn-recover').click({ timeout: 5000 });
+  await page.locator('.modal-footer .btn-recover').click({ timeout: 5000 });
+  const restore = () => requests.find(r => r.path.endsWith('/jobs/restore'))?.body;
+  await expect.poll(() => restore()?.itemIds).toEqual(['Review']);
+  expect(restore()?.folderPaths).toBeUndefined();
+});
+
+test('scoped search sends SharePoint queries to the open folder and keeps loaded selection explicit', async ({ page }) => {
+  const requests = await fixture(page);
+  await page.route('**/with-backups*', route => route.fulfill({ json: { items: [{
+    id: resource, tenant_id: tenant, kind: 'sharepoint_site', name: 'Site', provider: 'm365',
+    data: {}, snapshot_count: 1, storage_bytes: 100, total_items: 2,
+  }] } }));
+  await page.route('**/content-snapshots', route => route.fulfill({ json: { resourceId: resource, byContent: {} } }));
+  await page.route('**/snapshots?*', route => route.fulfill({ json: { content: [{
+    id: snapshot, resourceId: resource, status: 'COMPLETED', createdAt: '2026-11-01T10:00:00Z',
+  }] } }));
+  const folder = 'Site/lists/Reports';
+  await page.route('**/snapshots/folders?*', route => route.fulfill({ json: [{ path: folder, count: 2 }] }));
+  const queries: URLSearchParams[] = [];
+  await page.route('**/snapshots/*/files?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    queries.push(params);
+    const content = params.get('item_type') === 'SHAREPOINT_LIST'
+      ? [{ id: 'list', name: 'Reports', folderPath: 'Site/lists' }]
+      : ['Q1.txt', 'Q2.txt'].filter(name => name.includes(params.get('search') || ''))
+          .map(name => ({ id: name, name, folderPath: folder, blobPath: 'mock' }));
+    return route.fulfill({ json: { content, totalElements: content.length, totalPages: 1 } });
+  });
+  await page.goto(routePath.replace('tab=chats', 'tab=site'));
+  await page.locator('.od-row-folder').filter({ hasText: 'Reports' }).click({ timeout: 5000 });
+  await expect(page.locator('.od-row-file')).toHaveCount(2);
+  const search = page.locator('.recovery-toolbar-search-input');
+  await search.fill('Q1');
+  await search.press('Enter');
+  await expect(page.locator('.od-row-file')).toHaveCount(1);
+  expect(queries.at(-1)?.get('folder')).toBe(folder);
+  expect(queries.at(-1)?.get('search')).toBe('Q1');
+  await page.getByLabel('Select loaded matching files').check();
+  await page.locator('.recovery-toolbar-btn-recover').click({ timeout: 5000 });
+  await page.locator('.modal-footer .btn-recover').click({ timeout: 5000 });
+  const restore = () => requests.find(r => r.path.endsWith('/jobs/restore'))?.body;
+  await expect.poll(() => restore()?.itemIds).toEqual(['Q1.txt']);
+  expect(restore()?.folderPaths).toBeUndefined();
+  expect(requests.some(r => r.path.endsWith('/mail'))).toBe(false);
+});
