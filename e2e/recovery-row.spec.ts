@@ -1,6 +1,14 @@
 import { test, expect, type Page } from '@playwright/test'
 import { createServer, type ViteDevServer } from 'vite'
 
+declare global {
+  interface Window {
+    renderRow(id: string, message: object, email: boolean): void
+    renderThread(count: number): void
+    renderModes(mode: string): void
+  }
+}
+
 let server: ViteDevServer
 test.beforeAll(async () => {
   server = await createServer({
@@ -16,7 +24,7 @@ test.afterAll(async () => { await server?.close() })
 const file = { attachments: [{ contentType: 'application/pdf' }] }
 async function render(page: Page, snapshot: string, raw: object, email = false) {
   await page.evaluate(([id, message, isEmail]) => {
-    (window as Window & { renderRow(id: string, message: object, email: boolean): void }).renderRow(id, message, isEmail)
+    window.renderRow(id, message, isEmail)
   }, [snapshot, raw, email] as const)
 }
 
@@ -143,7 +151,7 @@ test('a long thread only requests attachments for opened messages', async ({ pag
     ? route.continue() : route.abort())
   await page.goto(base + 'e2e/recovery-row.html')
   const show = (count: number) => page.evaluate(n => {
-    (window as Window & { renderThread(count: number): void }).renderThread(n)
+    window.renderThread(n)
   }, count)
   const rows = page.locator('.chat-item-row')
   const requests = async () => (await page.locator('body').getAttribute('data-requests') || '').split(',').filter(Boolean)
@@ -170,4 +178,32 @@ test('a long thread only requests attachments for opened messages', async ({ pag
   await rows.nth(1).locator('.chat-item-sender').click()
   await expect(page.getByTitle('Download msg-1.pdf')).toBeVisible()
   expect(await requests()).toEqual(['msg-99', 'msg-0', 'msg-1', 'msg-1'])
+})
+
+test('hook order survives closed, open and unsupported recovery branches in StrictMode', async ({ page }) => {
+  const errors: string[] = []
+  const calls: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (/order of hooks|more hooks|fewer hooks|invalid hook call/i.test(message.text())) errors.push(message.text())
+  })
+  await page.route('**/api/**', route => {
+    calls.push(route.request().method())
+    return route.abort()
+  })
+  await page.goto(server.resolvedUrls!.local[0] + 'e2e/recovery-row.html')
+  for (const mode of ['closed', 'download-file', 'download-mail', 'closed', 'restore-mail',
+    'restore-chat', 'restore-mail', 'closed', 'download-file', 'closed']) {
+    await page.evaluate(value => {
+      window.renderModes(value)
+    }, mode)
+    await expect(page.locator('[data-mode]')).toHaveAttribute('data-mode', mode)
+    await expect(page.locator('.bss-value')).toHaveText(mode === 'closed' ? '…' : '2 KB')
+    await expect(page.locator('.modal-content')).toHaveCount(mode === 'closed' ? 0 : 1)
+    if (mode === 'restore-chat') await expect(page.locator('.modal-title')).toContainText('not supported')
+    if (mode === 'restore-mail') await expect(page.locator('.btn-recover')).toBeVisible()
+    if (mode.startsWith('download')) await expect(page.locator('.btn-download')).toBeVisible()
+    expect(errors).toEqual([])
+  }
+  expect(calls).toEqual([])
 })
