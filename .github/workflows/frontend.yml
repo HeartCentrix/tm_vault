@@ -30,6 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run lint -- --max-warnings=0
       - run: node scripts/test-hook-order.mjs
+      - run: node scripts/check-ui-map.mjs
       - run: npm test
       - run: npm run test:auth
       - run: npm run test:regressions

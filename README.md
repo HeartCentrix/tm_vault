@@ -40,4 +40,6 @@ VITE_API_URL=http://localhost:8080/api/v1 npm run dev -- --host 127.0.0.1
 
 This serves the UI. For authenticated flows, point it only at a separately provisioned development gateway. Register the exact UI origin for CORS and callback URLs. Browser requests use cookies. Keep secrets out of Vite variables, the browser bundle and screenshots. Restart Vite after changing its environment and rebuild for deployment.
 
+See the [UI and gateway map](UI_API.md) for the page inventory and request owners.
+
 The route registry is [App.tsx](src/App.tsx). Gateway paths live in [api.ts](src/config/api.ts). Keep the [recovery fixture](src/services/recovery.contract.json) synchronized with the backend fixture in `tests/fixtures`. Compare both checkouts with the backend release diagnostic before pairing builds.
