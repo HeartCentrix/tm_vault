@@ -1834,6 +1834,12 @@ a.email-ol-attach-chip.email-ol-attach-link:hover {
 
 /* Attachment chips under a chat message — reuses .email-ol-attach-chip
    styling. Wraps so a long filename doesn't blow out the row. */
+.chat-item-attachments .chat-show-attachments {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
 .chat-item-attachments {
   display: flex;
   flex-wrap: wrap;

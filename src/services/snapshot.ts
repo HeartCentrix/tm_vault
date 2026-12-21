@@ -343,7 +343,7 @@ export const SnapshotService = {
     return Array.isArray(data?.folders) ? data.folders : [];
   },
 
-  async getItemAttachments(snapshotId: string, itemId: string): Promise<Array<{
+  async getItemAttachments(snapshotId: string, itemId: string, signal?: AbortSignal): Promise<Array<{
     id: string;
     name: string;
     size: number;
@@ -359,7 +359,7 @@ export const SnapshotService = {
     sourceUrl: string | null;
   }>> {
     const url = API.SNAPSHOTS.ITEM_ATTACHMENTS(snapshotId, itemId);
-    const res = await fetch(url, { headers: getAuthHeaders() });
+    const res = await fetch(url, { headers: getAuthHeaders(), signal });
     if (!res.ok) throw new Error(`Failed to fetch attachments: ${res.statusText}`);
     return res.json();
   },

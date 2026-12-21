@@ -1,7 +1,7 @@
 <!doctype html>
 <div id="root"></div>
 <script type="module">
-  import { createElement } from 'react'
+  import { createElement, useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { ChatItemRow, EmailPreview } from '/src/pages/Recovery.tsx'
 
@@ -9,9 +9,24 @@
   window.renderRow = (snapshotId, raw, email) => {
     root.render(createElement(email ? EmailPreview : ChatItemRow, {
       item: { id: 'same-message', snapshotId, metadata: { raw } },
-      selected: false, checked: false,
+      selected: true, checked: false,
       onSelect: () => document.body.dataset.selected = snapshotId,
       onCheck: event => event.stopPropagation(),
     }))
   }
+
+  function Thread({ count }) {
+    const [selected, select] = useState(null)
+    return Array.from({ length: count }, (_, i) => {
+      const id = 'msg-' + i
+      const raw = { attachments: [{ name: id + '.pdf', contentType: 'application/pdf' }] }
+      return createElement(ChatItemRow, {
+        key: id, item: { id, snapshotId: 'thread', metadata: { raw } },
+        selected: selected === id, checked: false,
+        onSelect: () => select(id),
+        onCheck: event => event.stopPropagation(),
+      })
+    })
+  }
+  window.renderThread = count => root.render(createElement(Thread, { count }))
 </script>

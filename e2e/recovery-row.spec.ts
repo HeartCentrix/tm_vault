@@ -117,3 +117,57 @@ test('inline image failure retries the content without refetching the list', asy
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect([lists, images]).toEqual([1, 2])
 })
+
+test('a long thread only requests attachments for opened messages', async ({ page }) => {
+  const base = server.resolvedUrls!.local[0]
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window)
+    window.fetch = (url, options) => {
+      if (String(url).endsWith('/attachments')) {
+        const id = String(url).split('/').at(-2)
+        document.body.dataset.requests = (document.body.dataset.requests || '') + id + ','
+        if (id === 'msg-1' && !document.body.dataset.aborted) {
+          return new Promise<Response>((_, reject) => {
+            options?.signal?.addEventListener('abort', () => {
+              document.body.dataset.aborted = 'yes'
+              reject(new DOMException('Cancelled', 'AbortError'))
+            })
+          })
+        }
+        return Promise.resolve(Response.json([{ id, name: id + '.pdf', resolved: true }]))
+      }
+      return fetch(url, options)
+    }
+  })
+  await page.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
+    ? route.continue() : route.abort())
+  await page.goto(base + 'e2e/recovery-row.html')
+  const show = (count: number) => page.evaluate(n => {
+    (window as Window & { renderThread(count: number): void }).renderThread(n)
+  }, count)
+  const rows = page.locator('.chat-item-row')
+  const requests = async () => (await page.locator('body').getAttribute('data-requests') || '').split(',').filter(Boolean)
+  await show(100)
+  await expect(rows).toHaveCount(100)
+  await rows.last().getByRole('checkbox').click()
+  expect(await requests()).toHaveLength(0)
+  await rows.last().getByRole('button', { name: /msg-99.pdf/ }).click({ timeout: 3000 })
+  await expect(page.getByTitle('Download msg-99.pdf')).toBeVisible()
+  await show(250)
+  await expect(rows).toHaveCount(250)
+  await rows.first().locator('.chat-item-sender').click()
+  await expect(page.getByTitle('Download msg-0.pdf')).toBeVisible()
+  await rows.nth(99).locator('.chat-item-sender').click()
+  await expect(rows.nth(99)).toHaveClass(/selected/)
+  await expect(page.getByTitle('Download msg-99.pdf')).toBeVisible()
+  expect(await requests()).toEqual(['msg-99', 'msg-0'])
+
+  // Moving away cancels a pending lookup. Returning can still load the link.
+  await rows.nth(1).locator('.chat-item-sender').click()
+  await expect(rows.nth(1).getByRole('status')).toContainText('Loading attachments')
+  await rows.first().locator('.chat-item-sender').click()
+  await expect(page.locator('body')).toHaveAttribute('data-aborted', 'yes')
+  await rows.nth(1).locator('.chat-item-sender').click()
+  await expect(page.getByTitle('Download msg-1.pdf')).toBeVisible()
+  expect(await requests()).toEqual(['msg-99', 'msg-0', 'msg-1', 'msg-1'])
+})

@@ -256,26 +256,28 @@ const emptyAttachments: ItemAttachments = [];
 
 // Both callers remount on snapshot or item changes, including when the
 // same message appears in consecutive snapshots.
-function useItemAttachments(snapshotId: string, itemId: string) {
+function useItemAttachments(snapshotId: string, itemId: string, active = true) {
   const [result, setResult] = useState<ItemAttachments | 'failed' | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const enabled = Boolean(snapshotId && itemId);
+  const loading = enabled && active && result === null;
   useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    SnapshotService.getItemAttachments(snapshotId, itemId)
+    if (!loading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    SnapshotService.getItemAttachments(snapshotId, itemId, signal)
       .then(rows => {
-        if (!cancelled) setResult(Array.isArray(rows) ? rows : 'failed');
+        if (!signal.aborted) setResult(Array.isArray(rows) ? rows : 'failed');
       })
-      .catch(() => { if (!cancelled) setResult('failed'); });
-    return () => { cancelled = true; };
-  }, [enabled, snapshotId, itemId, attempt]);
+      .catch(() => { if (!signal.aborted) setResult('failed'); });
+    return () => controller.abort();
+  }, [loading, snapshotId, itemId]);
 
   return {
     rows: Array.isArray(result) ? result : emptyAttachments,
-    loading: enabled && result === null,
+    idle: enabled && !active && (result === null || result === 'failed'),
+    loading,
     failed: result === 'failed',
-    retry: () => { setResult(null); setAttempt(n => n + 1); },
+    retry: () => setResult(null),
   };
 }
 
@@ -1593,8 +1595,32 @@ function formatSystemEvent(eventDetail: any): string | null {
   return friendly || null;
 }
 
-function ChatAttachmentChips({ snapshotId, itemId }: { snapshotId: string; itemId: string }) {
-  const request = useItemAttachments(snapshotId, itemId);
+function ChatAttachmentChips({ snapshotId, itemId, selected, attachments, onSelect }: {
+  snapshotId: string;
+  itemId: string;
+  selected: boolean;
+  attachments: { name?: string }[];
+  onSelect: () => void;
+}) {
+  // Use the list payload until the user opens this message. Keep completed
+  // results on the keyed row when selection moves or another page appends.
+  const request = useItemAttachments(snapshotId, itemId, selected);
+  if (request.idle) {
+    const label = attachments.length === 1
+      ? attachments[0]?.name || 'attachment'
+      : `${attachments.length} attachments`;
+    return (
+      <div className="chat-item-attachments">
+        <button
+          type="button"
+          className="email-ol-attach-chip chat-show-attachments"
+          onClick={event => { event.stopPropagation(); onSelect(); }}
+        >
+          View {label}
+        </button>
+      </div>
+    );
+  }
   const chatAttachments = request.rows.filter(isRenderableChatAttachment);
 
   const fmtBytes = (n: number) => {
@@ -1808,6 +1834,9 @@ export function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
             key={JSON.stringify([item.snapshotId, item.id])}
             snapshotId={item.snapshotId}
             itemId={item.id}
+            selected={selected}
+            attachments={renderableAttachments}
+            onSelect={onSelect}
           />
         )}
         {Array.isArray(raw.reactions) && raw.reactions.length > 0 && (
