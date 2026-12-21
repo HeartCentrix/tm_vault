@@ -1571,7 +1571,69 @@ function formatSystemEvent(eventDetail: any): string | null {
   return friendly || null;
 }
 
-function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
+function ChatAttachmentChips({ snapshotId, itemId, count }: {
+  snapshotId: string; itemId: string; count: number;
+}) {
+  const [chatAttachments, setChatAttachments] = useState<Awaited<ReturnType<typeof SnapshotService.getItemAttachments>>>([]);
+  useEffect(() => {
+    if (!snapshotId || !itemId) return;
+    let cancelled = false;
+    SnapshotService.getItemAttachments(snapshotId, itemId)
+      .then(data => { if (!cancelled) setChatAttachments(data); })
+      .catch(() => { if (!cancelled) setChatAttachments([]); });
+    return () => { cancelled = true; };
+  }, [snapshotId, itemId, count]);
+
+  const fmtBytes = (n: number) => {
+    if (!n) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  return (
+    <div className="chat-item-attachments" onClick={(e) => e.stopPropagation()}>
+      {chatAttachments.length === 0
+        ? <span className="email-ol-attach-chip">Attachment{count === 1 ? '' : 's'} (capturing…)</span>
+        : chatAttachments
+            .filter(isRenderableChatAttachment)
+            .map((a) => {
+              const label = a.size ? `${a.name} · ${fmtBytes(a.size)}` : a.name;
+              // CHAT_ATTACHMENT with resolved=true → real blob-backed
+              // download. Else fall back to the source contentUrl if
+              // we have one, else a static label.
+              if (a.resolved && snapshotId) {
+                return (
+                  <a
+                    key={a.id}
+                    className="email-ol-attach-chip email-ol-attach-link"
+                    href={API.SNAPSHOTS.ITEM_CONTENT_DOWNLOAD(snapshotId, a.id)}
+                    download={a.name || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`Download ${a.name}`}
+                  >📎 {label}</a>
+                );
+              }
+              if (a.sourceUrl) {
+                return (
+                  <a
+                    key={a.id}
+                    className="email-ol-attach-chip email-ol-attach-link"
+                    href={a.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open original share link"
+                  >🔗 {label} ↗</a>
+                );
+              }
+              return <span key={a.id} className="email-ol-attach-chip">{label}</span>;
+            })}
+    </div>
+  );
+}
+
+export function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
   item: any; selected: boolean; checked: boolean;
   onSelect: () => void; onCheck: (e: React.MouseEvent) => void;
 }) {
@@ -1622,8 +1684,8 @@ function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
     || 'Unknown';
   const senderEmail = item.metadata?.senderEmail || raw.from?.user?.email || raw.from?.user?.userPrincipalName || '';
   const initials = sender.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
-  const rawAttachmentsForQuote: any[] = Array.isArray(raw.attachments) ? raw.attachments : [];
-  const quotedRefs = parseMessageReferences(rawAttachmentsForQuote);
+  const rawAttachments: any[] = Array.isArray(raw.attachments) ? raw.attachments : [];
+  const quotedRefs = parseMessageReferences(rawAttachments);
   const quotedIds = new Set(quotedRefs.map(q => q.messageId));
   const rawBodyField = raw.body?.content || item.preview || item.body || '';
   // Strip <attachment id="..."> placeholders for quotes we render below,
@@ -1688,36 +1750,7 @@ function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
       })()
     : body;
 
-  // Chat attachment chips — lazy-fetched only when this message actually
-  // has attachments (most don't). Messages with an `attachments` array on
-  // the raw Graph payload trigger one /attachments call per row at mount.
-  // Fine in practice because of the infinite-scroll rendering window; if
-  // it becomes a bottleneck we can batch by snapshot.
-  const rawAttachments: any[] = Array.isArray(raw.attachments) ? raw.attachments : [];
-  // Attachments that will actually paint a chip — inline cards and
-  // message references are filtered out downstream, so the empty-body
-  // placeholder below has to test the same set or it would stay silent
-  // on a row that ends up showing nothing at all.
   const renderableAttachments = rawAttachments.filter(isRenderableChatAttachment);
-  const [chatAttachments, setChatAttachments] = useState<Array<{
-    id: string; name: string; size: number; contentType: string | null;
-    isInline: boolean; resolved: boolean; sourceUrl: string | null;
-  }>>([]);
-  useEffect(() => {
-    if (!item.snapshotId || !item.id || rawAttachments.length === 0) return;
-    let cancelled = false;
-    SnapshotService.getItemAttachments(item.snapshotId, item.id)
-      .then(data => { if (!cancelled) setChatAttachments(data); })
-      .catch(() => { if (!cancelled) setChatAttachments([]); });
-    return () => { cancelled = true; };
-  }, [item.snapshotId, item.id, rawAttachments.length]);
-
-  const fmtBytes = (n: number) => {
-    if (!n) return '';
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  };
 
   return (
     <div className={`chat-item-row${selected ? ' selected' : ''}`} onClick={onSelect}>
@@ -1760,54 +1793,12 @@ function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
           )}
         </div>
         {renderableAttachments.length > 0 && (
-          <div className="chat-item-attachments" onClick={(e) => e.stopPropagation()}>
-            {chatAttachments.length === 0
-              ? <span className="email-ol-attach-chip">Attachment{rawAttachments.length === 1 ? '' : 's'} (capturing…)</span>
-              : chatAttachments
-                  .filter(a => {
-                    // Mirror the rawAttachments filter so cards that
-                    // sneak through the backend's CHAT_ATTACHMENT row don't
-                    // render a bare GUID chip. The backend persists card
-                    // rows as metadata-only (no blob) and stores the card
-                    // GUID in `name`; the row should not surface as a
-                    // downloadable artefact.
-                    if (!a.contentType) return true;
-                    const ct = a.contentType.trim().toLowerCase();
-                    return !ct.startsWith(INLINE_CARD_CONTENT_TYPE_PREFIX);
-                  })
-                  .map((a) => {
-                  const label = a.size ? `${a.name} · ${fmtBytes(a.size)}` : a.name;
-                  // CHAT_ATTACHMENT with resolved=true → real blob-backed
-                  // download. Else fall back to the source contentUrl if
-                  // we have one, else a static label.
-                  if (a.resolved && item.snapshotId) {
-                    return (
-                      <a
-                        key={a.id}
-                        className="email-ol-attach-chip email-ol-attach-link"
-                        href={API.SNAPSHOTS.ITEM_CONTENT_DOWNLOAD(item.snapshotId, a.id)}
-                        download={a.name || undefined}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={`Download ${a.name}`}
-                      >📎 {label}</a>
-                    );
-                  }
-                  if (a.sourceUrl) {
-                    return (
-                      <a
-                        key={a.id}
-                        className="email-ol-attach-chip email-ol-attach-link"
-                        href={a.sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Open original share link"
-                      >🔗 {label} ↗</a>
-                    );
-                  }
-                  return <span key={a.id} className="email-ol-attach-chip">{label}</span>;
-                })}
-          </div>
+          <ChatAttachmentChips
+            key={JSON.stringify([item.snapshotId, item.id])}
+            snapshotId={item.snapshotId}
+            itemId={item.id}
+            count={renderableAttachments.length}
+          />
         )}
         {Array.isArray(raw.reactions) && raw.reactions.length > 0 && (
           <div className="chat-item-reactions">

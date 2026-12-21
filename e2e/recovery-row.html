@@ -1,0 +1,17 @@
+<!doctype html>
+<div id="root"></div>
+<script type="module">
+  import { createElement } from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { ChatItemRow } from '/src/pages/Recovery.tsx'
+
+  const root = createRoot(document.getElementById('root'))
+  window.renderRow = (snapshotId, raw) => {
+    root.render(createElement(ChatItemRow, {
+      item: { id: 'same-message', snapshotId, metadata: { raw } },
+      selected: false, checked: false,
+      onSelect: () => document.body.dataset.selected = snapshotId,
+      onCheck: event => event.stopPropagation(),
+    }))
+  }
+</script>
