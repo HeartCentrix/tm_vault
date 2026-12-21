@@ -1,3 +1,4 @@
+import type { ResourcePage } from './apiModels';
 import { apiError } from './apiError';
 import { API } from '../config/api';
 
@@ -86,12 +87,8 @@ export interface UnbackableWorkload {
   license_hint?: string | null; // e.g. "Exchange Online"
 }
 
-export interface ResourceListResponse {
-  item_number: number;
-  page_number: number;
-  next_page_token: string | null;
-  items: ResourceItem[];
-}
+/** item_number counts all matching resources. */
+export type ResourceListResponse = ResourcePage<ResourceItem>;
 
 // Map Protection tabs to backend resource types (must match ResourceType enum in DB)
 //

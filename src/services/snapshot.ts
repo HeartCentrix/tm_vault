@@ -1,5 +1,6 @@
+import type { ContentPage, ResourcePage, SnapshotItemDetail } from './apiModels';
 import { apiError } from './apiError';
-import type { SnapshotMetadata, Attendee, Recurrence, GraphRecord, ResourceData, Subsite, TableRow } from './snapshotTypes';
+import type { Attendee, Recurrence, GraphRecord, ResourceData, Subsite, TableRow } from './snapshotTypes';
 /**
  * Snapshot Service - List and browse backup snapshots
  */
@@ -58,36 +59,11 @@ export interface StorageSummary {
   }>;
 }
 
-export interface SnapshotItemDetail {
-  id: string;
-  snapshotId: string;
-  externalId: string;
-  itemType: string;
-  name: string;
-  folderPath?: string;
-  chatId?: string;
-  contentSize: number;
-  metadata: SnapshotMetadata;
-  isDeleted: boolean;
-  createdAt: string;
-  blobPath?: string;
-}
+export type { SnapshotItemDetail } from './apiModels';
 
-export interface SnapshotListResponse {
-  content: SnapshotItem[];
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
-}
+export type SnapshotListResponse = ContentPage<SnapshotItem>;
 
-export interface SnapshotItemListResponse {
-  content: SnapshotItemDetail[];
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
-}
+export type SnapshotItemListResponse = ContentPage<SnapshotItemDetail>;
 
 export interface CalendarEvent {
   id: string;
@@ -120,13 +96,7 @@ export interface CalendarEvent {
   metadata: { raw: GraphRecord };
 }
 
-export interface CalendarEventListResponse {
-  content: CalendarEvent[];
-  totalElements: number;
-  totalPages: number;
-  size: number;
-  number: number;
-}
+export type CalendarEventListResponse = ContentPage<CalendarEvent>;
 
 /** A resource that has at least one completed backup */
 export interface ResourceWithBackups {
@@ -144,13 +114,8 @@ export interface ResourceWithBackups {
   last_backup_status?: string;
 }
 
-export interface ResourceWithBackupsListResponse {
-  /** Rows in this page — not a tenant-wide total. */
-  item_number: number;
-  page_number: number;
-  next_page_token: string | null;
-  items: ResourceWithBackups[];
-}
+/** item_number counts rows on this page only. */
+export type ResourceWithBackupsListResponse = ResourcePage<ResourceWithBackups>;
 
 /** Folder path with item count */
 export interface SnapshotFolder {

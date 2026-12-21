@@ -1,5 +1,6 @@
+import type { ContentPage, SnapshotItemDetail } from './apiModels';
 import { apiError } from './apiError';
-import type { GraphRecord, SnapshotMetadata, GraphAttachment, Mention, Attendee, Recurrence } from './snapshotTypes';
+import type { GraphRecord, GraphAttachment, Mention, Attendee, Recurrence } from './snapshotTypes';
 /**
  * Recovery Service - Browse and recover items from backups
  */
@@ -7,12 +8,7 @@ import { API } from '../config/api';
 import { exportFailure } from './exportFailure';
 import { chatScopeError } from './chatErrors';
 
-export interface RecoveryItem extends Pick<GraphRecord, 'createdBy' | 'lastModifiedBy' | 'lastModifiedDateTime' | 'createdDateTime' | 'size'> {
-  id: string;
-  snapshotId: string;
-  externalId: string;
-  itemType: string;
-  name: string;
+export interface RecoveryItem extends SnapshotItemDetail, Pick<GraphRecord, 'createdBy' | 'lastModifiedBy' | 'lastModifiedDateTime' | 'createdDateTime' | 'size'> {
   // Generic
   subject?: string;
   organizerEmail?: string;
@@ -27,12 +23,6 @@ export interface RecoveryItem extends Pick<GraphRecord, 'createdBy' | 'lastModif
   preview?: string;
   body?: string;
   bodyContentType?: string;
-  folderPath?: string;
-  contentSize: number;
-  blobPath?: string;
-  metadata: SnapshotMetadata;
-  isDeleted: boolean;
-  createdAt: string;
   hasAttachments?: boolean;
   attachments?: GraphAttachment[];
   // Email
@@ -41,7 +31,6 @@ export interface RecoveryItem extends Pick<GraphRecord, 'createdBy' | 'lastModif
   sender?: string;
   senderEmail?: string;
   chatTopic?: string;
-  chatId?: string;
   channelName?: string;
   mentions?: Mention[];
   isReply?: boolean;
@@ -58,13 +47,7 @@ export interface RecoveryItem extends Pick<GraphRecord, 'createdBy' | 'lastModif
   showAs?: string;
 }
 
-export interface RecoveryItemListResponse {
-  content: RecoveryItem[];
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
-}
+export type RecoveryItemListResponse = ContentPage<RecoveryItem>;
 
 export interface RecoveryRequest {
   restoreType: 'IN_PLACE' | 'CROSS_USER' | 'CROSS_RESOURCE' | 'EXPORT_ZIP' | 'EXPORT_PST' | 'DOWNLOAD';

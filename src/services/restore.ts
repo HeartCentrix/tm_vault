@@ -1,3 +1,4 @@
+import type { ContentPage } from './apiModels';
 import { apiError } from './apiError';
 /**
  * Restore Service - Trigger and manage restore operations
@@ -74,18 +75,14 @@ export interface RestoreJobStatus {
   } | null;
 }
 
-export interface RestoreJobHistory {
-  content: Array<{
-    id: string;
-    status: string;
-    createdAt: string;
-    restoreType?: string;
-  }>;
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
+export interface RestoreHistoryEntry {
+  id: string;
+  status: string;
+  createdAt: string;
+  restoreType?: string;
 }
+
+export type RestoreJobHistory = ContentPage<RestoreHistoryEntry>;
 
 const JSON_HEADERS: Record<string, string> = { 'Content-Type': 'application/json' };
 
