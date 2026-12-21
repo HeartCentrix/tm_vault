@@ -47,9 +47,9 @@ export default function AuthCallback() {
             console.warn('Could not fetch user info:', e);
           }
           navigate('/tenants');
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('OAuth callback error:', err);
-          setError(`Authentication failed: ${err.message}`);
+          setError(`Authentication failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       })();
     }

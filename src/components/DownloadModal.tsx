@@ -1,3 +1,4 @@
+import { chatExportError } from '../services/chatErrors';
 import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useRef, useState } from 'react';
 import './RestoreModal.css';
@@ -378,17 +379,9 @@ export function DownloadModal({
           setDownloading(false);
           onClose();
         }
-      } catch (e: any) {
-        if (isStale()) { console.error('Chat export request failed after modal close:', e); return; }
-        if (e?.status === 409) {
-          setError(e.body?.detail?.error === 'SIZE_SOFT_CAP_EXCEEDED' || e.body?.error === 'SIZE_SOFT_CAP_EXCEEDED'
-            ? 'Export is larger than 20 GB. Narrow scope or contact admin.'
-            : 'Size cap exceeded.');
-        } else if (e?.status === 429) {
-          setError('Too many exports. Try again in a minute.');
-        } else {
-          setError(e?.message ?? 'Export failed');
-        }
+      } catch (reason: unknown) {
+        if (isStale()) { console.error('Chat export request failed after modal close:', reason); return; }
+        setError(chatExportError(reason));
         setDownloading(false);
       }
       return;

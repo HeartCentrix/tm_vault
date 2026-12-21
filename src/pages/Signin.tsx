@@ -14,9 +14,9 @@ export default function Signin() {
     try {
       const { url } = await authService.getMicrosoftLoginUrl();
       window.location.href = url;
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Login error:', err);
-      setError(`Failed to initiate login: ${err.message}`);
+      setError(`Failed to initiate login: ${err instanceof Error ? err.message : String(err)}`);
       setLoading(false);
     }
   };
@@ -45,9 +45,9 @@ export default function Signin() {
             console.warn('Could not fetch user info, proceeding anyway:', e);
           }
           navigate('/tenants');
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('OAuth callback error:', err);
-          setError(`Authentication failed: ${err.message}`);
+          setError(`Authentication failed: ${err instanceof Error ? err.message : String(err)}`);
           setLoading(false);
         }
       })();

@@ -143,7 +143,7 @@ export async function getSlaPoliciesPage(
   const url = queryParams.size ? `${API.POLICIES.LIST}?${queryParams.toString()}` : API.POLICIES.LIST;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to fetch SLA policies: ${res.statusText}`);
-  const body: any = await res.json();
+  const body: SlaPolicy[] | PoliciesPage = await res.json();
   if (Array.isArray(body)) {
     // Legacy server — wrap to match the new shape.
     return { items: body as SlaPolicy[], total: body.length, limit: body.length, offset: 0 };
@@ -158,7 +158,7 @@ export async function getSlaPoliciesPage(
 function newIdempotencyKey(): string {
   // crypto.randomUUID is ubiquitous in modern browsers + Vite tooling.
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return (crypto as any).randomUUID();
+    return crypto.randomUUID();
   }
   return `idem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }

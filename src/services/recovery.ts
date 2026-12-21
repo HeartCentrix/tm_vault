@@ -1,3 +1,4 @@
+import type { GraphRecord, SnapshotMetadata, GraphAttachment, Mention, Attendee, Recurrence } from './snapshotTypes';
 /**
  * Recovery Service - Browse and recover items from backups
  */
@@ -5,7 +6,7 @@ import { API } from '../config/api';
 import { exportFailure } from './exportFailure';
 import { chatScopeError } from './chatErrors';
 
-export interface RecoveryItem {
+export interface RecoveryItem extends Pick<GraphRecord, 'createdBy' | 'lastModifiedBy' | 'lastModifiedDateTime' | 'createdDateTime' | 'size'> {
   id: string;
   snapshotId: string;
   externalId: string;
@@ -13,6 +14,11 @@ export interface RecoveryItem {
   name: string;
   // Generic
   subject?: string;
+  organizerEmail?: string;
+  recurrenceType?: string;
+  contentChecksum?: string;
+  htmlContent?: string;
+  content?: string;
   from?: string;
   to?: string;
   cc?: string;
@@ -23,11 +29,11 @@ export interface RecoveryItem {
   folderPath?: string;
   contentSize: number;
   blobPath?: string;
-  metadata: Record<string, any>;
+  metadata: SnapshotMetadata;
   isDeleted: boolean;
   createdAt: string;
   hasAttachments?: boolean;
-  attachments?: any[];
+  attachments?: GraphAttachment[];
   // Email
   bodyPreview?: string;
   // Chat
@@ -36,7 +42,7 @@ export interface RecoveryItem {
   chatTopic?: string;
   chatId?: string;
   channelName?: string;
-  mentions?: any[];
+  mentions?: Mention[];
   isReply?: boolean;
   // Calendar
   start?: string;
@@ -45,9 +51,9 @@ export interface RecoveryItem {
   isAllDay?: boolean;
   location?: string;
   organizer?: string;
-  attendees?: any[];
+  attendees?: Attendee[];
   isOnlineMeeting?: boolean;
-  recurrence?: any;
+  recurrence?: Recurrence;
   showAs?: string;
 }
 
@@ -274,10 +280,10 @@ export const RecoveryService = {
   },
 
   subscribeChatExportStatus(jobId: string, cb: {
-    onProgress: (p: any) => void;
+    onProgress: (p: unknown) => void;
     onCancelled?: () => void;
     onComplete: (c: { url: string; sizeBytes: number; sha256: string; unavailableAttachmentCount?: number }) => void;
-    onError:    (e: any) => void;
+    onError:    (e: { code: string }) => void;
   }): () => void {
     const url = API.EXPORT.CHAT.STATUS(jobId);
     // The HttpOnly access_token cookie travels because withCredentials=true.

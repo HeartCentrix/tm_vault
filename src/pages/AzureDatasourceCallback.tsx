@@ -71,9 +71,9 @@ export default function AzureDatasourceCallback() {
           await authService.handleAzureDatasourceCallback(code, state);
           await refreshDataSources();
           navigate(returnTo);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Azure datasource callback error:', err);
-          setError(`Failed to connect Azure: ${err.message}`);
+          setError(`Failed to connect Azure: ${err instanceof Error ? err.message : String(err)}`);
         }
       })();
     }

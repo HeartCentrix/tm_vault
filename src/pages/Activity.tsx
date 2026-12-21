@@ -105,7 +105,7 @@ export default function Activity() {
   // Modal
   const [selectedAudit, setSelectedAudit] = useState<AuditDetailsResponse | null>(null);
   const [showModal, setShowModal] = useState(false);
-  const [rawDetails, setRawDetails] = useState<Record<string, any> | null>(null);
+  const [rawDetails, setRawDetails] = useState<Record<string, unknown> | null>(null);
   const [showRawModal, setShowRawModal] = useState(false);
 
   // Tracks job IDs we're awaiting a cancel response for, so the cross button

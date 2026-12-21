@@ -119,7 +119,7 @@ class AuthService {
     return data;
   }
 
-  async handleDatasourceCallback(code: string, state?: string): Promise<any> {
+  async handleDatasourceCallback(code: string, state?: string): Promise<ConnectionResult> {
     const res = await fetch(API.AUTH.DATASOURCE_CALLBACK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -129,7 +129,7 @@ class AuthService {
     return res.json();
   }
 
-  async handleDatasourceConsentCallback(externalTenantId: string, state?: string): Promise<any> {
+  async handleDatasourceConsentCallback(externalTenantId: string, state?: string): Promise<ConnectionResult> {
     const res = await fetch(API.AUTH.DATASOURCE_CALLBACK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -146,7 +146,7 @@ class AuthService {
     return res.json();
   }
 
-  async handleAzureDatasourceCallback(code: string, state?: string): Promise<any> {
+  async handleAzureDatasourceCallback(code: string, state?: string): Promise<ConnectionResult> {
     const res = await fetch(API.AUTH.AZURE_DATASOURCE_CALLBACK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -156,7 +156,7 @@ class AuthService {
     return res.json();
   }
 
-  async handlePowerBICallback(tenantId: string, code: string, state?: string): Promise<any> {
+  async handlePowerBICallback(tenantId: string, code: string, state?: string): Promise<ConsentResult> {
     const res = await fetch(API.AUTH.POWER_BI_CALLBACK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -258,7 +258,7 @@ class AuthService {
     return res.json();
   }
 
-  async handleM365AdminConsentCallback(externalTenantId: string, state?: string): Promise<any> {
+  async handleM365AdminConsentCallback(externalTenantId: string, state?: string): Promise<ConnectionResult> {
     const res = await fetch(API.AUTH.DATASOURCE_CALLBACK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -275,7 +275,7 @@ class AuthService {
     return res.json();
   }
 
-  async handleAzureAdminConsentCallback(code: string, state?: string): Promise<any> {
+  async handleAzureAdminConsentCallback(code: string, state?: string): Promise<ConnectionResult> {
     const res = await fetch(API.AUTH.AZURE_DATASOURCE_CALLBACK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -310,3 +310,16 @@ class AuthService {
 }
 
 export const authService = new AuthService();
+
+interface ConnectionResult {
+  tenantId: string;
+  tenantName: string;
+  discoveryStatus: string;
+}
+
+interface ConsentResult {
+  tenantId: string;
+  consentType: string;
+  message: string;
+  consentedAt: string;
+}

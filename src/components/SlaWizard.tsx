@@ -174,7 +174,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
   // produce the same created policy server-side. Regenerated only when
   // the wizard remounts (operator opens "New SLA" again).
   const [idemKey] = useState(() => {
-    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return (crypto as any).randomUUID();
+    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
     return `idem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   });
   // ETag for optimistic concurrency on update — captured at modal open;
@@ -274,8 +274,8 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
     };
     try {
       const saved = isEdit && initialPolicy?.id
-        ? await updateSlaPolicy(initialPolicy.id, payload as any, { ifMatch })
-        : await createSlaPolicy(payload as any, { idempotencyKey: idemKey });
+        ? await updateSlaPolicy(initialPolicy.id, payload, { ifMatch })
+        : await createSlaPolicy(payload, { idempotencyKey: idemKey });
 
       // Flush any locally-buffered exclusions to the now-saved policy.
       const pending = exclusions.filter(x => isLocalId(x.id));
@@ -290,8 +290,8 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
       }
       onSaved(saved);
       onClose();
-    } catch (e: any) {
-      setError(e.message || String(e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -317,7 +317,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
         setExclusions(prev => [...prev, local]);
       }
       setNewExclusion({ exclusionType: 'FOLDER_PATH', pattern: '', workload: 'ALL' });
-    } catch (e: any) { setError(e.message); }
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : String(e)); }
   }
 
   async function removeExclusion(id: string) {
@@ -329,7 +329,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
     try {
       await deleteExclusion(initialPolicy.id, id);
       setExclusions(prev => prev.filter(x => x.id !== id));
-    } catch (e: any) { setError(e.message); }
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : String(e)); }
   }
 
   function startEdit(x: SlaExclusion) {
@@ -357,7 +357,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
         setExclusions(prev => prev.map(x => x.id === id ? created : x));
       }
       cancelEdit();
-    } catch (e: any) { setError(e.message); }
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : String(e)); }
   }
 
   const workloadList = serviceType === 'azure' ? AZURE_WORKLOADS : M365_WORKLOADS;
@@ -468,8 +468,8 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
                 <label key={key as string} className="wiz-check">
                   <input
                     type="checkbox"
-                    checked={!!(policy as any)[key]}
-                    onChange={e => patch({ [key]: e.target.checked } as any)}
+                    checked={!!policy[key]}
+                    onChange={e => patch({ [key]: e.target.checked })}
                   />
                   <span>{label}</span>
                 </label>
@@ -500,7 +500,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
                 <div className="wiz-excl-add">
                   <select
                     value={newExclusion.exclusionType}
-                    onChange={e => setNewExclusion(p => ({ ...p, exclusionType: e.target.value as any }))}
+                    onChange={e => setNewExclusion(p => ({ ...p, exclusionType: e.target.value as typeof p.exclusionType }))}
                     aria-label="Exclusion type"
                   >
                     <option value="FOLDER_PATH">Folder path contains</option>
@@ -519,7 +519,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
                   />
                   <select
                     value={newExclusion.workload || 'ALL'}
-                    onChange={e => setNewExclusion(p => ({ ...p, workload: e.target.value as any }))}
+                    onChange={e => setNewExclusion(p => ({ ...p, workload: e.target.value as typeof p.workload }))}
                     aria-label="Apply to workload"
                   >
                     <option value="ALL">All</option>
@@ -542,7 +542,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
                     <li key={x.id} className="editing">
                       <select
                         value={editDraft.exclusionType}
-                        onChange={e => setEditDraft(p => ({ ...p, exclusionType: e.target.value as any }))}
+                        onChange={e => setEditDraft(p => ({ ...p, exclusionType: e.target.value as typeof p.exclusionType }))}
                         aria-label="Exclusion type"
                       >
                         <option value="FOLDER_PATH">Folder path contains</option>
@@ -564,7 +564,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
                       />
                       <select
                         value={editDraft.workload || 'ALL'}
-                        onChange={e => setEditDraft(p => ({ ...p, workload: e.target.value as any }))}
+                        onChange={e => setEditDraft(p => ({ ...p, workload: e.target.value as typeof p.workload }))}
                         aria-label="Apply to workload"
                       >
                         <option value="ALL">All</option>
@@ -695,7 +695,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
               <div className="wiz-field-stack">
                 <select
                   value={policy.archivedRetentionMode || 'SAME'}
-                  onChange={e => patch({ archivedRetentionMode: e.target.value as any })}
+                  onChange={e => patch({ archivedRetentionMode: e.target.value as typeof policy.archivedRetentionMode })}
                 >
                   <option value="SAME">Same retention rules</option>
                   <option value="KEEP_ALL">Never delete</option>
@@ -729,7 +729,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
               <div className="wiz-field-stack">
                 <select
                   value={policy.encryptionMode || 'VAULT_MANAGED'}
-                  onChange={e => patch({ encryptionMode: e.target.value as any })}
+                  onChange={e => patch({ encryptionMode: e.target.value as typeof policy.encryptionMode })}
                   disabled={!azureOnlyOptionsAllowed}
                   title={
                     backend.loading
@@ -807,7 +807,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
                     <input type="number" min={0} value={policy.retentionCoolDays ?? 0} onChange={e => patch({ retentionCoolDays: +e.target.value })} />
                   </label>
                   <label className="wiz-field"><span className="wiz-field-label">Archive days</span>
-                    <input type="number" min={0} value={policy.retentionArchiveDays ?? 0} onChange={e => patch({ retentionArchiveDays: +e.target.value || (null as any) })} />
+                    <input type="number" min={0} value={policy.retentionArchiveDays ?? 0} onChange={e => patch({ retentionArchiveDays: +e.target.value || null })} />
                   </label>
                 </div>
                 <div className="wiz-field">
@@ -815,7 +815,7 @@ export default function SlaWizard({ tenantId, serviceType, initialPolicy, onClos
                   <select
                     value={policy.immutabilityMode || 'None'}
                     onChange={e => {
-                      const next = e.target.value as any;
+                      const next = e.target.value as typeof policy.immutabilityMode;
                       // Selecting Locked is irreversible. Only commit the
                       // value AFTER the operator confirms by typing the
                       // policy name — until then, leave the dropdown

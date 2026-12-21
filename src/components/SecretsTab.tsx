@@ -28,7 +28,7 @@ interface Secret {
   type: string;
   name: string;
   description: string;
-  metadata: Record<string, any>;
+  metadata: { default?: boolean; managed?: string; login?: string; provider?: string; keyId?: string };
   isDefault: boolean;
   createdAt?: string;
 }
@@ -48,8 +48,8 @@ export default function SecretsTab({ tenantId }: { tenantId: string }) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setSecrets(data.items || []);
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }

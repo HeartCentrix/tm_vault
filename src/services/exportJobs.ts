@@ -149,7 +149,7 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
   for (;;) {
     await new Promise((r) => setTimeout(r, Math.min(MAX_POLL_MS, Math.max(intervalMs, (Date.now() - started) / 10))));
     if (signal.aborted || !jobs.has(jobId)) return;
-    let job: any;
+    let job: { status: string; waiting?: string; exportExpired?: boolean; outcome?: { summary?: string; diagnostic?: string } };
     try {
       const res = await fetch(`${API.BASE_URL}/jobs/${jobId}`, { signal });
       if (signal.aborted) return;

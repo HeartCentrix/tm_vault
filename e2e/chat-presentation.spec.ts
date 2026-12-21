@@ -9,7 +9,7 @@ const snapshot = '30000000-0000-0000-0000-000000000001';
 const routePath = `/tenants/${tenant}/m365/protection/recovery?resourceId=${resource}&tab=chats`;
 
 async function fixture(page: Page, { many = false, holdChatA, holdOlder }: { many?: boolean; holdChatA?: Promise<void>; holdOlder?: Promise<void> } = {}) {
-  const requests: Array<{ path: string; method: string; body: any; query: URLSearchParams }> = [];
+  const requests: Array<{ path: string; method: string; body: Record<string, unknown> | null; query: URLSearchParams }> = [];
   await page.addInitScript(() => {
     localStorage.setItem('user', JSON.stringify({ id: 'qa-user', email: 'qa@example.invalid',
       name: 'Synthetic QA', roles: ['SUPER_ADMIN'] }));
@@ -23,7 +23,7 @@ async function fixture(page: Page, { many = false, holdChatA, holdOlder }: { man
     const headers = { 'Access-Control-Allow-Origin': new URL(process.env.E2E_URL || 'http://127.0.0.1:5178').origin,
       'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'content-type,idempotency-key' };
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    let data: any = {};
+    let data: unknown = {};
     let status = 200;
     if (path.endsWith('/tenants')) data = [{ id: tenant, displayName: 'Synthetic tenant', display_name: 'Synthetic tenant', type: 'M365', status: 'ACTIVE' }];
     else if (path.includes('/tenants/')) data = { id: tenant, displayName: 'Synthetic tenant', display_name: 'Synthetic tenant', type: 'M365', status: 'ACTIVE' };
@@ -93,7 +93,8 @@ test('equal titles browse and export by the selected conversation identity', asy
   await page.screenshot({ path: test.info().outputPath('same-title-export.png'), fullPage: true });
   await page.locator('.btn-download').click();
   await expect.poll(() => requests.find(request => request.path.endsWith('/exports/chat'))?.body?.chatId).toBe('chat-b');
-  const submitted = requests.find(request => request.path.endsWith('/exports/chat'))!.body;
+  const submitted = requests.find(request => request.path.endsWith('/exports/chat'))?.body;
+  if (!submitted) throw new Error('Missing chat export request');
   expect(submitted.itemIds).toEqual([]);
   expect(submitted.threadPath).toBeUndefined();
 });
@@ -604,7 +605,9 @@ test('Power BI download-only rows stay exportable without enabling recovery', as
   const job = () => requests.find(r => r.path.endsWith('/jobs/export'))?.body;
   await expect.poll(job).toMatchObject({ restoreType: 'EXPORT_ZIP', snapshotIds: [snapshot],
     itemIds: ['Latest0', 'Latest1', 'Latest2'] });
-  expect(job().exportFormat).toBeUndefined();
+  const submitted = job();
+  if (!submitted) throw new Error('Missing export request');
+  expect(submitted.exportFormat).toBeUndefined();
   expect(requests.some(r => r.path.endsWith('/jobs/restore'))).toBe(false);
 });
 

@@ -1,3 +1,5 @@
+import { graphDueDate, tableValue } from '../services/snapshotValues';
+import type { GraphAttachment, MessageReference, GraphRecord, Recipient, Mention, Attendee, SystemEvent, Subsite, DatabaseConfig, TableRow, SnapshotMetadata } from '../services/snapshotTypes';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
@@ -210,7 +212,7 @@ type QuotedMessage = { messageId: string; preview: string; senderName: string };
 
 const MESSAGE_REF_TYPES = new Set(['messageReference', 'forwardedMessageReference']);
 
-function isMessageReferenceAttachment(att: any): boolean {
+function isMessageReferenceAttachment(att: GraphAttachment): boolean {
   return MESSAGE_REF_TYPES.has((att?.contentType || '').trim());
 }
 
@@ -221,7 +223,7 @@ function isMessageReferenceAttachment(att: any): boolean {
  *  render them in the attachment row. Filter them out — the body
  *  placeholder already conveys "there was a card here". */
 const INLINE_CARD_CONTENT_TYPE_PREFIX = 'application/vnd.microsoft.card.';
-function isInlineCardAttachment(att: any): boolean {
+function isInlineCardAttachment(att: GraphAttachment): boolean {
   const ct = (att?.contentType || '').trim().toLowerCase();
   return ct.startsWith(INLINE_CARD_CONTENT_TYPE_PREFIX);
 }
@@ -229,18 +231,18 @@ function isInlineCardAttachment(att: any): boolean {
 /** A chat attachment row only makes sense to render as a chip if it
  *  represents real downloadable content (file reference, image, etc.)
  *  rather than a quoted message reply or an inline card. */
-function isRenderableChatAttachment(att: any): boolean {
+function isRenderableChatAttachment(att: GraphAttachment): boolean {
   return !isMessageReferenceAttachment(att) && !isInlineCardAttachment(att);
 }
 
 /** Extract Teams quoted-reply metadata from `attachments`. Graph stores
  *  the quoted message as a JSON string in `attachment.content` with
  *  shape `{ messageId, messagePreview, messageSender: { user: { displayName } } }`. */
-function parseMessageReferences(attachments: any[]): QuotedMessage[] {
+function parseMessageReferences(attachments: GraphAttachment[]): QuotedMessage[] {
   const out: QuotedMessage[] = [];
   for (const att of attachments || []) {
     if (!isMessageReferenceAttachment(att)) continue;
-    let parsed: any = null;
+    let parsed: MessageReference | null = null;
     const c = att?.content;
     if (typeof c === 'string') {
       try { parsed = JSON.parse(c); } catch { parsed = null; }
@@ -315,11 +317,11 @@ function AttachmentStatus({ request }: { request: ReturnType<typeof useItemAttac
   );
 }
 
-export function EmailPreview({ item }: { item: any }) {
+export function EmailPreview({ item }: { item: RecoveryItem }) {
   return <EmailMessage key={JSON.stringify([item.snapshotId, item.id])} item={item} />;
 }
 
-function EmailMessage({ item }: { item: any }) {
+function EmailMessage({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
 
   // The mail LIST now ships without bodies (?bodies=none — a 50-row
@@ -328,7 +330,7 @@ function EmailMessage({ item }: { item: any }) {
   // metadata.raw, whose shape matches the slim raw minus the stripping.
   //
   const listHasBody = !!(raw.body?.content || item.body);
-  const [detail, setDetail] = useState<{ forId: string; raw: any } | null>(null);
+  const [detail, setDetail] = useState<{ forId: string; raw: Pick<GraphRecord, 'body'> } | null>(null);
   // Failure is also stored per-item-id — like `detail`, an ungated
   // boolean would flash the previous email's error state for a frame
   // after switching selection (effects run post-paint).
@@ -343,7 +345,7 @@ function EmailMessage({ item }: { item: any }) {
     setFailedForId(prev => (prev === item.id ? null : prev));
     (async () => {
       try {
-        const d: any = await SnapshotService.getItemDetail(item.snapshotId, item.id);
+        const d = await SnapshotService.getItemDetail(item.snapshotId, item.id);
         const r = d?.metadata?.raw || d?.metadata || null;
         if (r && typeof r === 'object' && Object.keys(r).length > 0) {
           if (!cancelled) setDetail({ forId: item.id, raw: r });
@@ -357,7 +359,7 @@ function EmailMessage({ item }: { item: any }) {
         // flash while hydration races, and makes Retry actually hit
         // the body's real source for this population.
         if (cancelled) return;  // don't fetch a full blob body for an abandoned item
-        const c: any = await SnapshotService.getItemContent(item.snapshotId, item.id);
+        const c = await SnapshotService.getItemContent(item.snapshotId, item.id);
         const cr = c?.content;
         if (!cancelled) {
           if (cr && typeof cr === 'object' && Object.keys(cr).length > 0) {
@@ -384,14 +386,14 @@ function EmailMessage({ item }: { item: any }) {
   const bodyLoading = needsBody && !detailRaw && !bodyFetchFailed;
   const bodyRaw = detailRaw || raw;
   const from = raw.from?.emailAddress || {};
-  const toList: any[] = raw.toRecipients || [];
-  const ccList: any[] = raw.ccRecipients || [];
+  const toList: Recipient[] = raw.toRecipients || [];
+  const ccList: Recipient[] = raw.ccRecipients || [];
   const subject = raw.subject || item.subject || item.name || '(No subject)';
   const bodyContent = bodyRaw.body?.content || item.body || item.preview || item.bodyPreview || '';
   const isHtml = bodyRaw.body?.contentType === 'html';
   const sentAt = raw.sentDateTime || raw.receivedDateTime || item.date;
   const fromStr = [from.name, from.address ? `<${from.address}>` : ''].filter(Boolean).join(' ') || item.from || '—';
-  const toStr = toList.map((r: any) => { const e = r.emailAddress || {}; return e.name ? `${e.name} <${e.address}>` : (e.address || ''); }).join('; ');
+  const toStr = toList.map((r) => { const e = r.emailAddress || {}; return e.name ? `${e.name} <${e.address}>` : (e.address || ''); }).join('; ');
 
   const request = useItemAttachments(item.snapshotId, item.id);
   const attachments = request.rows;
@@ -463,7 +465,7 @@ function EmailMessage({ item }: { item: any }) {
           {ccList.length > 0 && (
             <div className="email-ol-row">
               <span className="email-ol-label">Cc:</span>
-              <span className="email-ol-val">{ccList.map((r: any) => r.emailAddress?.address).join('; ')}</span>
+              <span className="email-ol-val">{ccList.map((r) => r.emailAddress?.address).join('; ')}</span>
             </div>
           )}
           <div className="email-ol-subject">{subject}</div>
@@ -559,12 +561,12 @@ function EmailMessage({ item }: { item: any }) {
     </div>
   );
 }
-export function ChatPreview({ item }: { item: any }) {
+export function ChatPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
-  const sender = raw.from?.user?.displayName || raw.from?.application?.displayName || (item as any).sender || 'Unknown';
+  const sender = raw.from?.user?.displayName || raw.from?.application?.displayName || item.sender || 'Unknown';
   const senderInitials = sender.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
-  const rawBody = raw.body?.content || (item as any).body || item.body || item.preview || '';
-  const attachments: any[] = raw.attachments || [];
+  const rawBody = raw.body?.content || item.body || item.preview || '';
+  const attachments: GraphAttachment[] = raw.attachments || [];
   // Teams replies reference the quoted message via a messageReference
   // attachment. The `content` field is JSON with messageId + messagePreview
   // + messageSender. Extract those so we can render a quote block and
@@ -578,20 +580,20 @@ export function ChatPreview({ item }: { item: any }) {
   const bodyContent = typeof rawBody === 'string'
     ? stripAttachmentPlaceholders(rawBody.replace(/<img[^>]*>/gi, ''), quotedIds)
     : rawBody;
-  const isHtml = (raw.body?.contentType || (item as any).bodyContentType) === 'html';
-  const sentAt = raw.createdDateTime || (item as any).date || item.date;
+  const isHtml = (raw.body?.contentType || item.bodyContentType) === 'html';
+  const sentAt = raw.createdDateTime || item.date;
   // Real file/card attachments — excludes messageReference pointers which
   // render as the quote block above the body.
   const realAttachments = attachments.filter(a => !isMessageReferenceAttachment(a));
-  const mentions: any[] = raw.mentions || [];
+  const mentions: Mention[] = raw.mentions || [];
   const isDeleted = raw.deletedDateTime != null;
   // chatTopic / channelName ride at the TOP level of the recovery item
   // (see snapshot-service _fmt — they are NOT under metadata). The
   // folder_path fallback is last-resort and intentionally a no-op when
   // the topic resolved (so we never expose the "chats/Group Chat (19:xxx)"
   // synthetic write-time fallback that may be baked into legacy rows).
-  const context = (item as any).chatTopic || item.metadata?.chatTopic
-    || (item as any).channelName || item.metadata?.channelName
+  const context = item.chatTopic || item.metadata?.chatTopic
+    || item.channelName || item.metadata?.channelName
     || item.folderPath?.replace('chats/', '').replace('channels/', '') || '';
 
   return (
@@ -625,7 +627,7 @@ export function ChatPreview({ item }: { item: any }) {
           }
           {realAttachments.length > 0 && (
             <div className="chat-attachments">
-              {realAttachments.map((a: any, i: number) => (
+              {realAttachments.map((a, i: number) => (
                 <div key={i} className="chat-attachment-chip">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
@@ -637,7 +639,7 @@ export function ChatPreview({ item }: { item: any }) {
           )}
           {mentions.length > 0 && (
             <div className="chat-mentions">
-              {mentions.map((m: any, i: number) => (
+              {mentions.map((m, i: number) => (
                 <span key={i} className="chat-mention">
                   @{m.mentioned?.user?.displayName || m.mentionText}
                 </span>
@@ -757,7 +759,7 @@ function normalizeContact(item: ContactLike) {
   };
 }
 
-export function ContactPreview({ item }: { item: any }) {
+export function ContactPreview({ item }: { item: RecoveryItem }) {
   const c = normalizeContact(item);
   const raw = c.raw;
   const company = c.company;
@@ -808,7 +810,7 @@ export function ContactPreview({ item }: { item: any }) {
 }
 
 function ContactItemRow({ item, selected, checked, onSelect, onCheck }: {
-  item: any; selected: boolean; checked: boolean;
+  item: RecoveryItem; selected: boolean; checked: boolean;
   onSelect: () => void; onCheck: (e: React.MouseEvent) => void;
 }) {
   const c = normalizeContact(item);
@@ -861,7 +863,7 @@ function calEventTitle(subject?: string | null): string {
   return s;
 }
 
-export function CalendarPreview({ item }: { item: any }) {
+export function CalendarPreview({ item }: { item: RecoveryItem | CalendarEvent }) {
   const raw = item.metadata?.raw || {};
   // Flat fallbacks throughout: /calendar rows carry the event as flat
   // fields (subject/start/end/location/organizer/attendees/body/…) and
@@ -872,13 +874,13 @@ export function CalendarPreview({ item }: { item: any }) {
   const subject = calEventTitle(raw.subject || item.subject || item.name);
   const start = raw.start?.dateTime || raw.start?.date || item.start || item.date;
   const end = raw.end?.dateTime || raw.end?.date || item.end;
-  const location = raw.location?.displayName || item.location || '';
+  const location = (typeof raw.location === 'string' ? raw.location : raw.location?.displayName) || item.location || '';
   const organizer = raw.organizer?.emailAddress?.name
     || raw.organizer?.emailAddress?.address
     || item.organizer
     || item.organizerEmail
     || '';
-  const attendees: any[] = raw.attendees || item.attendees || [];
+  const attendees: Attendee[] = raw.attendees || item.attendees || [];
   const body = raw.body?.content || item.body || '';
   const isHtml = (raw.body?.contentType || item.bodyContentType) === 'html';
   const isAllDay = raw.isAllDay ?? item.isAllDay ?? (!raw.start?.dateTime && !!raw.start?.date);
@@ -976,7 +978,7 @@ export function CalendarPreview({ item }: { item: any }) {
                 <path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" />
               </svg>
               <div className="cal-attendees">
-                {attendees.slice(0, 8).map((a: any, i: number) => {
+                {attendees.slice(0, 8).map((a, i: number) => {
                   const name = a.emailAddress?.name || a.emailAddress?.address || 'Attendee';
                   const resp = (a.status?.response || '').toLowerCase();
                   return (
@@ -1028,7 +1030,7 @@ function fmtDate(v?: string | null): string {
   } catch { return v || ''; }
 }
 
-export function OneNotePagePreview({ item }: { item: any }) {
+export function OneNotePagePreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const title = raw.title || item.name || '(Untitled page)';
   const createdBy = raw.createdByAppId || raw.lastModifiedBy?.user?.displayName || raw.createdBy?.user?.displayName;
@@ -1064,10 +1066,10 @@ export function OneNotePagePreview({ item }: { item: any }) {
   );
 }
 
-export function PlannerTaskPreview({ item }: { item: any }) {
+export function PlannerTaskPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const title = raw.title || item.name;
-  const dueDate = raw.dueDateTime;
+  const dueDate = graphDueDate(raw.dueDateTime);
   const progress = raw.percentComplete ?? 0;
   const priority = raw.priority;
   const assignees = Object.keys(raw.assignments || {});
@@ -1093,7 +1095,7 @@ export function PlannerTaskPreview({ item }: { item: any }) {
           <>
             <div style={{ fontWeight: 600, marginTop: 12, marginBottom: 6 }}>Checklist</div>
             <ul style={{ listStyle: 'none', paddingLeft: 0 }}>
-              {checklist.map((c: any, i: number) => (
+              {checklist.map((c, i: number) => (
                 <li key={i} style={{ padding: '4px 0' }}>
                   <span style={{ marginRight: 8 }}>{c.isChecked ? '☑' : '☐'}</span>
                   <span style={{ textDecoration: c.isChecked ? 'line-through' : 'none' }}>{c.title}</span>
@@ -1110,7 +1112,7 @@ export function PlannerTaskPreview({ item }: { item: any }) {
   );
 }
 
-export function PlannerBucketPreview({ item }: { item: any }) {
+export function PlannerBucketPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   return (
     <div className="item-preview">
@@ -1126,12 +1128,12 @@ export function PlannerBucketPreview({ item }: { item: any }) {
   );
 }
 
-export function TodoTaskPreview({ item }: { item: any }) {
+export function TodoTaskPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const title = raw.title || item.name;
   const body = raw.body?.content;
-  const status = raw.status;
-  const due = raw.dueDateTime?.dateTime || raw.dueDateTime;
+  const status = typeof raw.status === 'string' ? raw.status : undefined;
+  const due = graphDueDate(raw.dueDateTime);
   const importance = raw.importance;
   const subtasks = item.metadata?.checklist || raw.checklistItems || [];
   const linked = item.metadata?.linked || raw.linkedResources || [];
@@ -1141,7 +1143,7 @@ export function TodoTaskPreview({ item }: { item: any }) {
         <div className="preview-status">{title}</div>
         <PreviewLabel label="Status" value={status} />
         <PreviewLabel label="Importance" value={importance} />
-        <PreviewLabel label="Due" value={fmtDate(typeof due === 'string' ? due : due?.dateTime)} />
+        <PreviewLabel label="Due" value={fmtDate(due)} />
         <PreviewLabel label="Categories" value={(raw.categories || []).join(', ') || null} />
       </div>
       <div className="preview-body">
@@ -1150,7 +1152,7 @@ export function TodoTaskPreview({ item }: { item: any }) {
           <>
             <div style={{ fontWeight: 600, marginTop: 12, marginBottom: 6 }}>Subtasks</div>
             <ul style={{ listStyle: 'none', paddingLeft: 0 }}>
-              {subtasks.map((c: any, i: number) => (
+              {subtasks.map((c, i: number) => (
                 <li key={i} style={{ padding: '4px 0' }}>
                   <span style={{ marginRight: 8 }}>{c.isChecked ? '☑' : '☐'}</span>
                   {c.displayName || c.title}
@@ -1163,7 +1165,7 @@ export function TodoTaskPreview({ item }: { item: any }) {
           <>
             <div style={{ fontWeight: 600, marginTop: 12, marginBottom: 6 }}>Linked resources</div>
             <ul style={{ paddingLeft: 20 }}>
-              {linked.map((l: any, i: number) => (
+              {linked.map((l, i: number) => (
                 <li key={i} style={{ padding: '2px 0' }}>
                   {l.webUrl ? <a href={l.webUrl} target="_blank" rel="noopener noreferrer">{l.displayName || l.webUrl}</a> : (l.displayName || l.applicationName)}
                 </li>
@@ -1176,7 +1178,7 @@ export function TodoTaskPreview({ item }: { item: any }) {
   );
 }
 
-export function PowerAppPreview({ item }: { item: any }) {
+export function PowerAppPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const props = raw.properties || raw;
   const name = props.displayName || item.name;
@@ -1213,7 +1215,7 @@ export function PowerAppPreview({ item }: { item: any }) {
   );
 }
 
-export function PowerFlowPreview({ item }: { item: any }) {
+export function PowerFlowPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const props = raw.properties || raw;
   const name = props.displayName || item.name;
@@ -1257,7 +1259,7 @@ export function PowerFlowPreview({ item }: { item: any }) {
   );
 }
 
-export function PowerDlpPreview({ item }: { item: any }) {
+export function PowerDlpPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const props = raw.properties || raw;
   const name = props.displayName || item.name;
@@ -1296,7 +1298,7 @@ export function PowerDlpPreview({ item }: { item: any }) {
   );
 }
 
-export function FilePreview({ item }: { item: any }) {
+export function FilePreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const name = raw.name || item.name;
   const size = raw.size ?? item.contentSize;
@@ -1387,7 +1389,7 @@ function EntraRelationshipCard({
   );
 }
 
-export function EntraUserProfilePreview({ item }: { item: any }) {
+export function EntraUserProfilePreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const name = raw.displayName || item.name;
   const email = raw.mail || raw.userPrincipalName;
@@ -1410,7 +1412,7 @@ export function EntraUserProfilePreview({ item }: { item: any }) {
   );
 }
 
-export function EntraManagerPreview({ item }: { item: any }) {
+export function EntraManagerPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const name = raw.displayName || item.name || '(Unknown)';
   const email = raw.mail || raw.userPrincipalName;
@@ -1430,7 +1432,7 @@ export function EntraManagerPreview({ item }: { item: any }) {
   );
 }
 
-export function EntraDirectReportPreview({ item }: { item: any }) {
+export function EntraDirectReportPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const name = raw.displayName || item.name || '(Unknown)';
   const email = raw.mail || raw.userPrincipalName;
@@ -1449,7 +1451,7 @@ export function EntraDirectReportPreview({ item }: { item: any }) {
   );
 }
 
-export function EntraGroupMembershipPreview({ item }: { item: any }) {
+export function EntraGroupMembershipPreview({ item }: { item: RecoveryItem }) {
   const raw = item.metadata?.raw || {};
   const name = raw.displayName || item.name || '(Unnamed group)';
   const description = raw.description;
@@ -1479,7 +1481,7 @@ export function EntraGroupMembershipPreview({ item }: { item: any }) {
   );
 }
 
-export function EntraUserRelationshipPreview({ item }: { item: any }) {
+export function EntraUserRelationshipPreview({ item }: { item: RecoveryItem }) {
   const t = item.itemType;
   if (t === 'USER_PROFILE' || t === 'ENTRA_USER_PROFILE') return <EntraUserProfilePreview item={item} />;
   if (t === 'USER_MANAGER') return <EntraManagerPreview item={item} />;
@@ -1488,7 +1490,7 @@ export function EntraUserRelationshipPreview({ item }: { item: any }) {
   return <JsonPreview item={item} />;
 }
 
-export function JsonPreview({ item }: { item: any }) {
+export function JsonPreview({ item }: { item: RecoveryItem }) {
   // Deliberately-final fallback: pretty-print whatever we have as read-only JSON.
   // Better than the old generic that read item.from/subject/body which usually returned nothing.
   const payload = item.metadata?.raw ?? item.metadata ?? item;
@@ -1515,7 +1517,7 @@ export function JsonPreview({ item }: { item: any }) {
 // Convert ISO-8601 duration (e.g. "PT1H1M30S", "PT45M", "PT12S")
 // into a compact human string like "1h 1m 30s". Returns "" on parse
 // failure so callers can decide whether to print a label or drop it.
-function formatIsoDuration(raw: any): string {
+function formatIsoDuration(raw: unknown): string {
   if (!raw || typeof raw !== 'string') return '';
   const m = raw.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/i);
   if (!m) return '';
@@ -1534,7 +1536,7 @@ function formatIsoDuration(raw: any): string {
 // body=<systemEventMessage/> and from=null — the actual content is in
 // raw.eventDetail. Without this, every such message looks empty in the
 // feed. We render them as small centered chips like Teams does.
-function formatSystemEvent(eventDetail: any): string | null {
+function formatSystemEvent(eventDetail?: SystemEvent): string | null {
   if (!eventDetail) return null;
   const type = String(eventDetail['@odata.type'] || '');
   // Use ONLY the real display name. userIdentityType ("aadUser") is the
@@ -1542,7 +1544,7 @@ function formatSystemEvent(eventDetail: any): string | null {
   // like "Akshat Verma added aadUser, aadUser" when Graph omitted names.
   // If the backend resolver also failed to fill displayName, fall back
   // to a generic "someone" rather than leaking the type string.
-  const names = (members: any[]) => {
+  const names = (members: NonNullable<SystemEvent['members']>) => {
     const resolved = (members || [])
       .map(m => m?.displayName || m?.user?.displayName)
       .filter(Boolean) as string[];
@@ -1556,18 +1558,18 @@ function formatSystemEvent(eventDetail: any): string | null {
     eventDetail.initiator?.application?.displayName ||
     'Someone';
   if (type.includes('membersJoinedEventMessageDetail')) {
-    const who = names(eventDetail.members) || 'someone';
+    const who = names(eventDetail.members || []) || 'someone';
     return `${who} joined the chat`;
   }
   if (type.includes('membersLeftEventMessageDetail')) {
-    const who = names(eventDetail.members) || 'someone';
+    const who = names(eventDetail.members || []) || 'someone';
     return `${who} left the chat`;
   }
   if (type.includes('membersAddedEventMessageDetail')) {
     const members = eventDetail.members || [];
     const initiatorId = eventDetail.initiator?.user?.id || eventDetail.initiator?.id;
     const others = initiatorId
-      ? members.filter((m: any) => m?.id !== initiatorId)
+      ? members.filter((m) => m?.id !== initiatorId)
       : members;
     if (!others.length) {
       return `${initiator} joined the chat`;
@@ -1579,7 +1581,7 @@ function formatSystemEvent(eventDetail: any): string | null {
     const members = eventDetail.members || [];
     const initiatorId = eventDetail.initiator?.user?.id || eventDetail.initiator?.id;
     const others = initiatorId
-      ? members.filter((m: any) => m?.id !== initiatorId)
+      ? members.filter((m) => m?.id !== initiatorId)
       : members;
     if (!others.length) {
       return `${initiator} left the chat`;
@@ -1692,7 +1694,7 @@ function ChatAttachmentChips({ snapshotId, itemId, selected, attachments, onSele
 }
 
 export function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
-  item: any; selected: boolean; checked: boolean;
+  item: RecoveryItem; selected: boolean; checked: boolean;
   onSelect: () => void; onCheck: (e: React.MouseEvent) => void;
 }) {
   const raw = item.metadata?.raw || {};
@@ -1742,7 +1744,7 @@ export function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
     || 'Unknown';
   const senderEmail = item.metadata?.senderEmail || raw.from?.user?.email || raw.from?.user?.userPrincipalName || '';
   const initials = sender.split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
-  const rawAttachments: any[] = Array.isArray(raw.attachments) ? raw.attachments : [];
+  const rawAttachments: GraphAttachment[] = Array.isArray(raw.attachments) ? raw.attachments : [];
   const quotedRefs = parseMessageReferences(rawAttachments);
   const quotedIds = new Set(quotedRefs.map(q => q.messageId));
   const rawBodyField = raw.body?.content || item.preview || item.body || '';
@@ -1907,7 +1909,7 @@ export function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
 }
 
 function EmailItemRow({ item, selected, checked, onSelect, onCheck }: {
-  item: any; selected: boolean; checked: boolean;
+  item: RecoveryItem; selected: boolean; checked: boolean;
   onSelect: () => void; onCheck: (e: React.MouseEvent) => void;
 }) {
   const raw = item.metadata?.raw || {};
@@ -1969,7 +1971,7 @@ function ArchiveProcessingPill() {
 // Detail-panel state for an archive item whose opaque MAPI blob hasn't been
 // staged into readable JSON yet. Reassures that the data IS captured and
 // restorable/exportable right now — only the in-browser preview is pending.
-function ArchiveProcessingPreview({ item }: { item: any }) {
+function ArchiveProcessingPreview({ item }: { item: RecoveryItem }) {
   const kind = item.metadata?.kind || 'Archived item';
   return (
     <div className="archive-processing-preview">
@@ -1994,7 +1996,7 @@ function ArchiveProcessingPreview({ item }: { item: any }) {
   );
 }
 
-export function ItemPreview({ item }: { item: any }) {
+export function ItemPreview({ item }: { item: RecoveryItem }) {
   const type = item.itemType || '';
 
   // Mail / Teams / Calendar — existing rich previews
@@ -2785,8 +2787,8 @@ function CalendarHoverTooltip({
         // CSS custom prop drives the arrow ::after positioning so it
         // always points at the source cell, even when the popover
         // shifted left to fit the viewport.
-        ['--cal-arrow-x' as any]: `${arrowX}px`,
-      }}
+        '--cal-arrow-x': `${arrowX}px`,
+      } as React.CSSProperties & { '--cal-arrow-x': string }}
       role={interactive ? 'dialog' : undefined}
       aria-label={interactive ? `Day ${day} events` : undefined}
       onClick={e => e.stopPropagation()}
@@ -3124,7 +3126,7 @@ function OneDriveTable({
           );
         })}
 
-        {items.map((item: any) => {
+        {items.map((item) => {
           const raw = item.metadata?.raw || item;
           const owner = raw.createdBy?.user?.displayName
             || raw.lastModifiedBy?.user?.displayName
@@ -3427,7 +3429,7 @@ function humanizeSpFieldName(key: string): string {
 // Pull the column definition for a grid view from the rows' metadata.columns.
 // Returns null when no row has any user-visible column data, which tells the
 // caller to fall back to the file-centric Owner / Modified / Size grid.
-function deriveDynamicColumns(rows: any[]): CatalogColumn[] | null {
+function deriveDynamicColumns(rows: SnapshotItemDetail[]): CatalogColumn[] | null {
   const keys = new Set<string>();
   for (const it of rows) {
     const cols = (it?.metadata || {}).columns;
@@ -3636,7 +3638,7 @@ function SharePointView({
   }, [lists, spFolders, items, spPrefix, spPath, currentPrefix, listIsCatalog, query]);
 
   // Subsites = live Graph lookup. Doesn't depend on snapshots.
-  const [allSubsites, setSubsites] = useState<any[]>([]);
+  const [allSubsites, setSubsites] = useState<Subsite[]>([]);
   const subsites = allSubsites.filter(sub => matchesText(query, sub.displayName, sub.webUrl));
   const [subsitesLoading, setSubsitesLoading] = useState(false);
   const [subsitesError, setSubsitesError] = useState<string | null>(null);
@@ -3835,7 +3837,7 @@ function SharePointView({
                       </div>
                       );
                     })}
-                    {displayRows.map((item: any) => {
+                    {displayRows.map((item) => {
                       const md = item.metadata || {};
                       const owner = md.created_by || md.modified_by || '—';
                       const modified = md.modified || md.created || item.createdAt;
@@ -3846,7 +3848,7 @@ function SharePointView({
                       // to top-level extra_data so a partial / older
                       // snapshot still renders whatever it captured (e.g.
                       // `title`, `modified`) instead of going all-blank.
-                      const cols = (md.columns || {}) as Record<string, any>;
+                      const cols = (md.columns || {}) as Record<string, unknown>;
                       // Live SP URL for this row — server-relative URL
                       // stored at backup time, prepended with the site's
                       // origin. Null when we don't have either.
@@ -3854,7 +3856,7 @@ function SharePointView({
                         ?? buildLiveUrl(cols['FileRef'])
                         ?? buildLiveUrl(cols['EncodedAbsUrl']);
                       const renderCatalogCell = (col: CatalogColumn) => {
-                        let v: any = cols[col.key];
+                        let v: unknown = cols[col.key];
                         if (v == null || v === '') {
                           if (col.key === 'Title') v = md.title;
                           else if (col.key === 'Modified') v = modified;
@@ -3862,7 +3864,7 @@ function SharePointView({
                         }
                         if (v == null || v === '') return '—';
                         if (col.key === 'Modified' && v) {
-                          const fmt = fmtLocalDate(v, { month: 'short', day: 'numeric', year: 'numeric' });
+                          const fmt = fmtLocalDate(typeof v === 'number' ? v : String(v), { month: 'short', day: 'numeric', year: 'numeric' });
                           return fmt || String(v);
                         }
                         // Treat anything shaped like a URL (http…, or a
@@ -3976,7 +3978,7 @@ function SharePointView({
                     <div className="od-th od-th-modified">Last modified</div>
                   </div>
                   <div className="od-table-body">
-                    {subsites.map((sub: any) => (
+                    {subsites.map((sub) => (
                       <div key={sub.id} className="od-row od-row-file sp-subsite-row">
                         <div className="od-td od-td-name" title={sub.displayName}>
                           <span className="od-row-icon" aria-hidden><SubsitesIcon /></span>
@@ -4045,7 +4047,12 @@ const AZURE_DB_TAB_LABELS: Record<AzureDbTab, string> = {
 };
 
 // ── Configuration tab helpers — format fields from the captured JSON.
-function AzureDbConfiguration({ raw, snapshotId, itemId }: { raw: any; snapshotId: string; itemId: string | null }) {
+function databaseConfig(metadata: SnapshotMetadata): DatabaseConfig {
+  const config = metadata.raw || metadata;
+  return { ...config, location: typeof config.location === 'string' ? config.location : undefined };
+}
+
+function AzureDbConfiguration({ raw, snapshotId, itemId }: { raw: DatabaseConfig; snapshotId: string; itemId: string | null }) {
   const query = React.useContext(RecoverySearch);
   const copy = (v: string) => navigator.clipboard?.writeText(v);
   const Row = ({ label, value, copyable, link }: { label: string; value: React.ReactNode; copyable?: string; link?: boolean }) => !matchesText(query, label, value) ? null : (
@@ -4127,8 +4134,8 @@ function AzureDbConfiguration({ raw, snapshotId, itemId }: { raw: any; snapshotI
         <section className="az-db-section">
           <h4 className="az-db-section-title">Compute + storage</h4>
           <div className="az-db-grid">
-            <Row label="Pricing Tier" value={raw.sku?.tier || raw.pricing_tier || ''} />
-            <Row label="Compute size" value={raw.sku?.name || raw.compute_size || ''} />
+            <Row label="Pricing Tier" value={(typeof raw.sku === 'object' && raw.sku?.tier) || raw.pricing_tier || ''} />
+            <Row label="Compute size" value={(typeof raw.sku === 'object' && raw.sku?.name) || raw.compute_size || ''} />
             <Row label="Storage" value={raw.storage?.storageSizeGB ? `${raw.storage.storageSizeGB} GB` : (raw.storage_gb ? `${raw.storage_gb} GB` : '')} />
             <Row label="Storage autogrow" value={raw.storage?.autoGrow || raw.storage_autogrow || ''} />
           </div>
@@ -4170,7 +4177,7 @@ function AzureDbConfiguration({ raw, snapshotId, itemId }: { raw: any; snapshotI
  * Availability / Backups / Networking / Connections / Authentication /
  * Security). Server-type branching happens in AzureDbView.
  */
-function AzureSqlConfiguration({ raw, snapshotId, itemId }: { raw: any; snapshotId: string; itemId: string | null }) {
+function AzureSqlConfiguration({ raw, snapshotId, itemId }: { raw: DatabaseConfig; snapshotId: string; itemId: string | null }) {
   const copy = (v: string) => navigator.clipboard?.writeText(v);
   const Row = ({ label, value, copyable }: { label: string; value: React.ReactNode; copyable?: string }) => (
     <div className="az-db-field">
@@ -4189,7 +4196,7 @@ function AzureSqlConfiguration({ raw, snapshotId, itemId }: { raw: any; snapshot
     </div>
   );
 
-  const sku = raw.sku || {};
+  const sku = typeof raw.sku === 'object' ? raw.sku : { name: raw.sku };
   const tier = sku.tier || '';
   const skuName = sku.name || '';
   const capacity = sku.capacity;
@@ -4318,7 +4325,7 @@ function AzureDbDataTab({
 }: {
   snapshotId: string;
   databases: string[];
-  tableItems: any[];
+  tableItems: SnapshotItemDetail[];
   selectedItems: Set<string>;
   onToggleItem: (id: string) => void;
 }) {
@@ -4332,7 +4339,7 @@ function AzureDbDataTab({
 
   // Build db → schema → tables map from folder_path.
   const tree = useMemo(() => {
-    const t: Record<string, Record<string, any[]>> = {};
+    const t: Record<string, Record<string, SnapshotItemDetail[]>> = {};
     for (const it of tableItems) {
       const [db, schema = 'public'] = (it.folderPath || '').split('/');
       if (!db) continue;
@@ -4353,7 +4360,7 @@ function AzureDbDataTab({
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(50);
-  const [data, setData] = useState<{ columns: string[]; rows: any[]; total: number; hasMore: boolean; firstColumn: string | null }>({
+  const [data, setData] = useState<{ columns: string[]; rows: TableRow[]; total: number; hasMore: boolean; firstColumn: string | null }>({
     columns: [], rows: [], total: 0, hasMore: false, firstColumn: null,
   });
   const [loading, setLoading] = useState(false);
@@ -4413,7 +4420,8 @@ function AzureDbDataTab({
       .finally(() => setLoading(false));
   }, [snapshotId, selectedTableId, page, appliedFilter]);
 
-  const firstCol = data.firstColumn || selectedTable?.metadata?.columns?.[0] || '';
+  const column = selectedTable?.metadata?.columns?.[0];
+  const firstCol = data.firstColumn || (typeof column === 'string' ? column : '');
   const totalPages = Math.max(1, Math.ceil(data.total / pageSize));
   const breadcrumb = selectedTable
     ? `${selectedTable.metadata?.database_name || ''} > ${selectedTable.metadata?.schema || 'public'} > ${selectedTable.name}`
@@ -4427,14 +4435,14 @@ function AzureDbDataTab({
   // whitespace.
   const clientMatches = useMemo(() => {
     if (!searchVal || !firstCol || !searchOp) return null;
-    const coerce = (x: any) => { const n = Number(x); return Number.isNaN(n) ? String(x) : n; };
+    const coerce = (x: unknown) => { const n = Number(x); return Number.isNaN(n) ? String(x) : n; };
     const target = coerce(searchVal);
-    let targetSet: any[] = [];
+    let targetSet: Array<string | number> = [];
     if (searchOp === '[]') {
       targetSet = searchVal.split(/[\s,]+/).filter(Boolean).map(coerce);
     }
     const filtered = data.rows.filter(r => {
-      const v = coerce(r?.[firstCol]);
+      const v = coerce(tableValue(r, data.columns, firstCol));
       try {
         if (searchOp === '=') return v === target;
         if (searchOp === '>') return v > target;
@@ -4448,7 +4456,7 @@ function AzureDbDataTab({
       return false;
     });
     return filtered;
-  }, [data.rows, searchVal, searchOp, firstCol]);
+  }, [data.rows, data.columns, searchVal, searchOp, firstCol]);
 
   const submitSearch = () => {
     if (!searchOp || !searchVal) { setAppliedFilter(null); return; }
@@ -4496,17 +4504,17 @@ function AzureDbDataTab({
   // every table beneath it; unchecking should untick the same set.
   // Re-uses onToggleItem so the lifted `selectedItems` Set on the
   // parent stays the single source of truth.
-  const tablesUnderDb = (db: string): any[] => {
-    const out: any[] = [];
+  const tablesUnderDb = (db: string): SnapshotItemDetail[] => {
+    const out: SnapshotItemDetail[] = [];
     for (const sch of Object.keys(tree[db] || {})) {
       out.push(...(tree[db][sch] || []));
     }
     return out;
   };
-  const tablesUnderSchema = (db: string, schema: string): any[] =>
+  const tablesUnderSchema = (db: string, schema: string): SnapshotItemDetail[] =>
     (tree[db] && tree[db][schema]) || [];
 
-  const setMany = (items: any[], on: boolean) => {
+  const setMany = (items: SnapshotItemDetail[], on: boolean) => {
     for (const t of items) {
       const isOn = selectedItems.has(t.id);
       if (on && !isOn) onToggleItem(t.id);
@@ -4668,7 +4676,7 @@ function AzureDbDataTab({
               <select
                 className="az-db-search-op"
                 value={searchOp}
-                onChange={e => setSearchOp(e.target.value as any)}
+                onChange={e => setSearchOp(e.target.value as typeof searchOp)}
               >
                 <option value="=">=</option>
                 <option value=">">&gt;</option>
@@ -4734,8 +4742,7 @@ function AzureDbDataTab({
                           // Use the original column index so hiding a
                           // column doesn't shift other cells. Fall back
                           // to an object lookup for legacy dict rows.
-                          const origIdx = data.columns.indexOf(c);
-                          const v = Array.isArray(r) ? r[origIdx] : (r as any)?.[c];
+                          const v = tableValue(r, data.columns, c);
                           return <td key={c} title={String(v ?? '')}>{v === null || v === undefined ? '' : String(v)}</td>;
                         })}
                       </tr>
@@ -4945,7 +4952,7 @@ function AzureDbView({
     return completed[0] || null;
   }, [snapshots, resourceId, overrideSnapshotId]);
 
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<SnapshotItemDetail[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -5005,7 +5012,7 @@ function AzureDbView({
   // public → Tables with the file (`customers`, `orders`, …) at the
   // leaf. Matches AFI's schema layout where tables, sequences, views
   // and role grants each live in their own nested folder.
-  type SchemaNode = { name: string; children: Record<string, SchemaNode>; files: any[] };
+  type SchemaNode = { name: string; children: Record<string, SchemaNode>; files: SnapshotItemDetail[] };
   const schemaTree: SchemaNode = useMemo(() => {
     const root: SchemaNode = { name: '', children: {}, files: [] };
     if (!schemaSelectedDb) return root;
@@ -5027,14 +5034,14 @@ function AzureDbView({
   // starts collapsed (matches the AFI screenshots).
   useEffect(() => { setExpandedSchemaFolders(new Set()); }, [schemaSelectedDb]);
 
-  const renderSchemaNode = (node: SchemaNode, path: string, depth: number): any[] => {
-    const out: any[] = [];
+  const renderSchemaNode = (node: SchemaNode, path: string, depth: number): React.ReactNode[] => {
+    const out: React.ReactNode[] = [];
     const folderKeys = Object.keys(node.children).sort();
     for (const key of folderKeys) {
       const child = node.children[key];
       const fullPath = path ? `${path}/${key}` : key;
       const expanded = expandedSchemaFolders.has(fullPath);
-      const descendantFiles: any[] = [];
+      const descendantFiles: SnapshotItemDetail[] = [];
       const collect = (n: SchemaNode) => {
         descendantFiles.push(...n.files);
         Object.values(n.children).forEach(collect);
@@ -5145,13 +5152,13 @@ function AzureDbView({
           <div className="pbi-empty"><p>No configuration captured in this snapshot.</p></div>
         ) : (configItem.metadata?.server_type === 'AZURE_SQL' || configItem.metadata?.raw?.server_type === 'AZURE_SQL') ? (
           <AzureSqlConfiguration
-            raw={configItem.metadata?.raw || configItem.metadata || {}}
+            raw={databaseConfig(configItem.metadata || {})}
             snapshotId={latestSnapshot.id}
             itemId={configItem.id}
           />
         ) : (
           <AzureDbConfiguration
-            raw={configItem.metadata?.raw || configItem.metadata || {}}
+            raw={databaseConfig(configItem.metadata || {})}
             snapshotId={latestSnapshot.id}
             itemId={configItem.id}
           />
@@ -5349,7 +5356,7 @@ function groupTabMatches(tab: GroupTab, itemType: string): boolean {
   return false;
 }
 
-function sanitizeMessageHtml(raw: any): string {
+function sanitizeMessageHtml(raw?: GraphRecord): string {
   const html = raw?.body?.content ?? '';
   // Teams system events (meeting started/ended, members joined, chat
   // renamed, role updated, …) arrive with body "<systemEventMessage/>"
@@ -5411,7 +5418,7 @@ function GroupTeamsView({
       })[0] || null;
   }, [snapshots, resourceId]);
 
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<SnapshotItemDetail[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -5603,7 +5610,7 @@ function GroupTeamsView({
             <div className="pbi-empty"><p>{query ? 'No matching messages in this channel.' : 'No messages in this channel.'}</p></div>
           ) : (
             <div className="items-list">
-              {messagesInChannel.map((m: any) => {
+              {messagesInChannel.map((m) => {
                 const raw = m.metadata?.raw || {};
                 const when = raw.createdDateTime || m.createdAt;
                 // Teams system events (member added, role updated, meeting
@@ -5674,7 +5681,7 @@ function GroupTeamsView({
                   <div className="chat-preview-replies-header">
                     {repliesForSelected.length} {repliesForSelected.length === 1 ? 'reply' : 'replies'}
                   </div>
-                  {repliesForSelected.map((r: any) => (
+                  {repliesForSelected.map((r) => (
                     <div key={r.id} className="chat-preview-reply">
                       <div className="chat-preview-header">
                         <strong>{r.metadata?.raw?.from?.user?.displayName || r.metadata?.raw?.from?.application?.displayName || 'Unknown'}</strong>
@@ -5824,7 +5831,7 @@ function GroupTeamsView({
               ) : postsInThread.length === 0 ? (
                 <div className="empty-state"><p>No items found</p></div>
               ) : (
-                postsInThread.map((p: any) => (
+                postsInThread.map((p) => (
                   <EmailItemRow
                     key={p.id}
                     item={p}
@@ -5993,7 +6000,7 @@ function EntraDetailCard({
  * Entra tab. Caller supplies the per-tab bucketing, row shape,
  * and detail-card field list. Keeps the 7 AFI-parity tabs DRY.
  */
-function EntraBucketView<T extends { id: string; name?: string | null; metadata?: any }>({
+function EntraBucketView<T extends { id: string; name?: string | null; metadata?: SnapshotMetadata }>({
   buckets,
   rows,
   bucketClassifier,
@@ -6129,7 +6136,7 @@ function EntraDirectoryView({
       })[0] || null;
   }, [snapshots, resourceId]);
 
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<SnapshotItemDetail[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -6195,7 +6202,7 @@ function EntraDirectoryView({
   }, [activeTab, tenantId]);
 
   const usersByCategory = useMemo(() => {
-    const out: Record<UserCategory, any[]> = { user: [], shared: [], room: [], equipment: [] };
+    const out: Record<UserCategory, SnapshotItemDetail[]> = { user: [], shared: [], room: [], equipment: [] };
     const userRows = items.filter(i => i.itemType === 'ENTRA_DIR_USER' && matchesRecoveryRow(query, i));
     for (const u of userRows) {
       const raw = u.metadata?.raw || {};
@@ -6281,7 +6288,7 @@ function EntraDirectoryView({
               ) : usersInCategory.length === 0 ? (
                 <div className="empty-state"><p>No accounts in this category.</p></div>
               ) : (
-                usersInCategory.map((u: any) => {
+                usersInCategory.map((u) => {
                   const raw = u.metadata?.raw || {};
                   const sub = raw.userPrincipalName || raw.mail || '';
                   return (
@@ -6424,7 +6431,7 @@ function EntraDirectoryView({
         <EntraBucketView
           buckets={['Microsoft 365', 'Distribution', 'Mail-Enabled Security', 'Security']}
           rows={visibleItems}
-          bucketClassifier={(r: any) => {
+          bucketClassifier={(r) => {
             const raw = r.metadata?.raw || {};
             const gt = (raw.groupTypes || []).map((t: string) => t.toLowerCase());
             if (gt.includes('unified')) return 'Microsoft 365';
@@ -6432,14 +6439,14 @@ function EntraDirectoryView({
             if (raw.mailEnabled && raw.securityEnabled) return 'Mail-Enabled Security';
             return 'Security';
           }}
-          rowSub={(r: any) => r.metadata?.raw?.mail || ''}
-          detailTitle={(r: any) => r.metadata?.raw?.displayName || r.name || ''}
-          detailFields={(r: any) => {
+          rowSub={(r) => r.metadata?.raw?.mail || ''}
+          detailTitle={(r) => r.metadata?.raw?.displayName || r.name || ''}
+          detailFields={(r) => {
             const raw = r.metadata?.raw || {};
-            const owners = (raw._owners || []).map((o: any) =>
+            const owners = (raw._owners || []).map((o) =>
               `${o.displayName}${o.userPrincipalName ? ` (${o.userPrincipalName})` : ''}`,
             ).join(', ');
-            const members = (raw._members || []).map((m: any) =>
+            const members = (raw._members || []).map((m) =>
               `${m.displayName}${m.userPrincipalName ? ` (${m.userPrincipalName})` : ''}`,
             ).join(', ');
             const membership = raw.groupTypes?.includes('DynamicMembership') ? 'Dynamic' : 'Assigned';
@@ -6450,7 +6457,7 @@ function EntraDirectoryView({
               { label: 'Created', value: raw.createdDateTime ? fmtLocal(raw.createdDateTime, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '' },
               { label: 'Owners', value: owners || '' },
               { label: 'Membership type', value: membership },
-              { label: 'Members', value: raw._memberCount > 0 ? `${members}${raw._memberCount >= 50 ? ` (+ more, ${raw._memberCount} shown)` : ''}` : '' },
+              { label: 'Members', value: (raw._memberCount ?? 0) > 0 ? `${members}${(raw._memberCount ?? 0) >= 50 ? ` (+ more, ${raw._memberCount} shown)` : ''}` : '' },
             ];
           }}
           copyableField="Object ID"
@@ -6466,14 +6473,14 @@ function EntraDirectoryView({
           buckets={['Roles']}
           rows={visibleItems}
           bucketClassifier={() => 'Roles'}
-          rowSub={(r: any) => {
+          rowSub={(r) => {
             const d = r.metadata?.raw?.description || '';
             return d.length > 80 ? d.slice(0, 80) + '…' : d;
           }}
-          detailTitle={(r: any) => r.metadata?.raw?.displayName || r.name || ''}
-          detailFields={(r: any) => {
+          detailTitle={(r) => r.metadata?.raw?.displayName || r.name || ''}
+          detailFields={(r) => {
             const raw = r.metadata?.raw || {};
-            const privList = (raw.rolePermissions || []).flatMap((rp: any) =>
+            const privList = (raw.rolePermissions || []).flatMap((rp) =>
               (rp.allowedResourceActions || []),
             );
             return [
@@ -6496,13 +6503,13 @@ function EntraDirectoryView({
         <EntraBucketView
           buckets={['Conditional Access', 'Authentication Contexts', 'Authentication Strengths', 'Named Locations', 'Policies']}
           rows={visibleItems}
-          bucketClassifier={(r: any) => r.metadata?.raw?._sec_bucket || 'Policies'}
-          rowSub={(r: any) => {
+          bucketClassifier={(r) => r.metadata?.raw?._sec_bucket || 'Policies'}
+          rowSub={(r) => {
             const raw = r.metadata?.raw || {};
             return `Details: ${raw.state || raw.isBuiltIn ? 'Built-In' : (raw.policyType || 'Custom')}`;
           }}
-          detailTitle={(r: any) => r.metadata?.raw?.displayName || r.name || ''}
-          detailFields={(r: any) => {
+          detailTitle={(r) => r.metadata?.raw?.displayName || r.name || ''}
+          detailFields={(r) => {
             const raw = r.metadata?.raw || {};
             return [
               { label: 'Description', value: raw.description || '' },
@@ -6530,10 +6537,10 @@ function EntraDirectoryView({
         <EntraBucketView
           buckets={['App Registrations', 'Enterprise Applications']}
           rows={visibleItems}
-          bucketClassifier={(r: any) => r.metadata?.raw?._app_bucket || 'App Registrations'}
-          rowSub={(r: any) => r.metadata?.raw?.appId || ''}
-          detailTitle={(r: any) => r.metadata?.raw?.displayName || r.name || ''}
-          detailFields={(r: any) => {
+          bucketClassifier={(r) => r.metadata?.raw?._app_bucket || 'App Registrations'}
+          rowSub={(r) => r.metadata?.raw?.appId || ''}
+          detailTitle={(r) => r.metadata?.raw?.displayName || r.name || ''}
+          detailFields={(r) => {
             const raw = r.metadata?.raw || {};
             // Flatten requiredResourceAccess into repeating Permission blocks.
             const perms: React.ReactNode[] = [];
@@ -6577,13 +6584,13 @@ function EntraDirectoryView({
         <EntraBucketView
           buckets={['Devices', 'Compliance Policies', 'Configuration Profiles']}
           rows={visibleItems}
-          bucketClassifier={(r: any) => r.metadata?.raw?._intune_bucket || 'Devices'}
-          rowSub={(r: any) => {
+          bucketClassifier={(r) => r.metadata?.raw?._intune_bucket || 'Devices'}
+          rowSub={(r) => {
             const o = r.metadata?.raw?._owner_display;
             return o ? `Owner: ${o}` : '';
           }}
-          detailTitle={(r: any) => r.metadata?.raw?.displayName || r.name || ''}
-          detailFields={(r: any) => {
+          detailTitle={(r) => r.metadata?.raw?.displayName || r.name || ''}
+          detailFields={(r) => {
             const raw = r.metadata?.raw || {};
             const joinType = raw.trustType === 'AzureAd' ? 'Microsoft Entra joined'
                            : raw.trustType === 'Workplace' ? 'Microsoft Entra registered'
@@ -6613,9 +6620,9 @@ function EntraDirectoryView({
           buckets={['Administrative Units']}
           rows={visibleItems}
           bucketClassifier={() => 'Administrative Units'}
-          rowSub={(r: any) => r.metadata?.raw?.description || ''}
-          detailTitle={(r: any) => r.metadata?.raw?.displayName || r.name || ''}
-          detailFields={(r: any) => {
+          rowSub={(r) => r.metadata?.raw?.description || ''}
+          detailTitle={(r) => r.metadata?.raw?.displayName || r.name || ''}
+          detailFields={(r) => {
             const raw = r.metadata?.raw || {};
             return [
               { label: 'Object ID', value: raw.id || r.externalId || '' },
@@ -6642,16 +6649,16 @@ function EntraDirectoryView({
 function EntraAuditView({
   rows, selectedItems, onToggleItem, onSelectAll,
 }: {
-  rows: any[];
+  rows: SnapshotItemDetail[];
   selectedItems: Set<string>;
   onToggleItem: (id: string) => void;
   onSelectAll: (ids: string[], checked: boolean) => void;
 }) {
   const [bucket, setBucket] = useState<'Audit Logs' | 'Sign-In Logs'>('Audit Logs');
   // AFI opens a modal when a row is clicked showing full audit details.
-  const [modalRow, setModalRow] = useState<any | null>(null);
+  const [modalRow, setModalRow] = useState<SnapshotItemDetail | null>(null);
   const bucketed = useMemo(() => {
-    const out: Record<string, any[]> = { 'Audit Logs': [], 'Sign-In Logs': [] };
+    const out: Record<string, SnapshotItemDetail[]> = { 'Audit Logs': [], 'Sign-In Logs': [] };
     for (const r of rows) {
       const b = r.metadata?.raw?._audit_bucket || 'Audit Logs';
       if (out[b]) out[b].push(r);
@@ -6695,7 +6702,7 @@ function EntraAuditView({
           <div className="od-table-body">
             {visible.length === 0 ? (
               <div className="empty-state" style={{ padding: 32 }}><p>No {bucket.toLowerCase()} captured.</p></div>
-            ) : visible.map((r: any) => {
+            ) : visible.map((r) => {
               const raw = r.metadata?.raw || {};
               const name = raw.activityDisplayName || raw.operationName || r.name || '';
               const time = raw.activityDateTime || raw.createdDateTime || r.createdAt;
@@ -6705,7 +6712,8 @@ function EntraAuditView({
                        || raw.userDisplayName
                        || '—';
               const cat = raw.category || raw.loggedByService || '—';
-              const op = raw.operationType || raw.status?.errorCode === 0 ? 'Success' : (raw.result || '—');
+              const status = typeof raw.status === 'object' ? raw.status : undefined;
+              const op = raw.operationType || (status?.errorCode === 0 ? 'Success' : (raw.result || '—'));
               return (
                 <div
                   key={r.id}
@@ -6741,7 +6749,7 @@ function EntraAuditView({
  * Name / Time / Initiated By (with type tag) / Category / Operation Type
  * / Result / Targets (list) / Details (list of property/value pairs).
  */
-function EntraAuditModal({ row, onClose }: { row: any; onClose: () => void }) {
+function EntraAuditModal({ row, onClose }: { row: SnapshotItemDetail; onClose: () => void }) {
   const raw = row.metadata?.raw || {};
   const name = raw.activityDisplayName || raw.operationName || row.name || '';
   const time = raw.activityDateTime || raw.createdDateTime || row.createdAt;
@@ -6750,7 +6758,8 @@ function EntraAuditModal({ row, onClose }: { row: any; onClose: () => void }) {
   const initType = init.user ? 'User' : (init.app ? 'Service principal' : '');
   const cat = raw.category || raw.loggedByService || '';
   const op = raw.operationType || '';
-  const result = raw.result || (raw.status?.errorCode === 0 ? 'Success' : raw.status?.failureReason) || '';
+  const status = typeof raw.status === 'object' ? raw.status : undefined;
+  const result = raw.result || (status?.errorCode === 0 ? 'Success' : status?.failureReason) || '';
   const targets = raw.targetResources || [];
   const details = raw.additionalDetails || [];
 
@@ -6780,7 +6789,7 @@ function EntraAuditModal({ row, onClose }: { row: any; onClose: () => void }) {
             <div className="entra-audit-field entra-audit-multi">
               <span className="entra-audit-label">Targets:</span>
               <div className="entra-audit-sublist">
-                {targets.map((t: any, i: number) => (
+                {targets.map((t, i: number) => (
                   <div key={i} className="entra-audit-subrow">
                     <span className="entra-audit-sublabel">Type:</span><span>{t.type || 'Unknown type'}</span>
                     <span className="entra-audit-sublabel">Name:</span><span>{t.displayName || 'Unknown target'}</span>
@@ -6793,7 +6802,7 @@ function EntraAuditModal({ row, onClose }: { row: any; onClose: () => void }) {
             <div className="entra-audit-field entra-audit-multi">
               <span className="entra-audit-label">Details:</span>
               <div className="entra-audit-sublist">
-                {details.map((d: any, i: number) => (
+                {details.map((d, i: number) => (
                   <div key={i} className="entra-audit-subrow">
                     <span className="entra-audit-sublabel">Property:</span><span>{d.key || ''}</span>
                     <span className="entra-audit-sublabel">Value:</span><span style={{ wordBreak: 'break-all' }}>{String(d.value || '')}</span>
@@ -7272,8 +7281,8 @@ export default function Recovery() {
         // permanently disabled — hasSnapshot depends on it. Skip if the
         // caller already picked one.
         const newestCompleted = snapList
-          .filter((s: any) => (s.status || '').toUpperCase() === 'COMPLETED')
-          .sort((a: any, b: any) => {
+          .filter((s) => (s.status || '').toUpperCase() === 'COMPLETED')
+          .sort((a, b) => {
             const ta = parseAsUtc(a.createdAt)?.getTime() ?? 0;
             const tb = parseAsUtc(b.createdAt)?.getTime() ?? 0;
             return tb - ta;
@@ -8235,7 +8244,7 @@ export default function Recovery() {
     if (isAzureDb) {
       const rawTab = searchParams.get('tab') || 'configuration';
       const activeDbTab: 'configuration' | 'database' | 'schema' =
-        rawTab === 'database' || rawTab === 'schema' ? (rawTab as any) : 'configuration';
+        rawTab === 'database' || rawTab === 'schema' ? rawTab : 'configuration';
 
       // Nothing selected → ask the backend for "every item of this
       // tab's item_type". Something selected → send the explicit IDs.
@@ -8289,7 +8298,7 @@ export default function Recovery() {
       vmViewRef.current.download()
         .catch(e => {
           console.error('VM download failed:', e);
-          setInlineDownloadError(String(e?.message || e).slice(0, 200));
+          setInlineDownloadError(e instanceof Error ? e.message : String(e).slice(0, 200));
         })
         .finally(() => {
           setInlineDownloadRunning(false);

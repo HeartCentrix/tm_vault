@@ -19,8 +19,8 @@ export interface AuditItem {
   actor_ip?: string;
   actor_location?: string;
   details?: string;
-  enrichment?: Record<string, any>;
-  risk_signals?: Record<string, any>;
+  enrichment?: Record<string, unknown> & { sla_policy?: string; last_backup_at?: string };
+  risk_signals?: Record<string, unknown>;
   risk_score?: number;
   risk_level?: string;
 }
@@ -45,11 +45,11 @@ export interface AuditListResponse {
 }
 
 export interface AuditDetailsResponse extends AuditItem {
-  additional_info?: Record<string, any>;
+  additional_info?: Record<string, unknown>;
 }
 
 export interface RiskSignalItem extends AuditItem {
-  risk_signals: Record<string, any>;
+  risk_signals: Record<string, unknown>;
   risk_score: number;
   risk_level: string;
 }
@@ -75,7 +75,7 @@ export interface RiskSignalResponse {
 }
 
 // Map backend audit event to frontend expected format
-function mapAuditEvent(event: any): AuditItem {
+function mapAuditEvent(event: AuditEvent): AuditItem {
   const details = event.details || {};
   const enrichment = details.enrichment || {};
   const riskSignals = details.risk_signals || null;
@@ -161,7 +161,7 @@ export async function getRiskSignals(params?: RiskSignalParams, signal?: AbortSi
   const data = await res.json();
 
   return {
-    items: (data.items || []).map((item: any) => ({
+    items: (data.items || []).map((item: AuditEvent) => ({
       ...mapAuditEvent(item),
       risk_signals: item.risk_signals || {},
       risk_score: item.risk_score || 0,
@@ -191,4 +191,29 @@ export async function downloadAuditCSV(params?: AuditListParams): Promise<Blob> 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to download audits: ${res.statusText}`);
   return res.blob();
+}
+
+interface AuditEvent {
+  id: string;
+  occurred_at: string;
+  action: string;
+  actor_type?: string;
+  actor_id?: string;
+  actor_email?: string;
+  tenant_id?: string;
+  outcome?: string;
+  job_id?: string;
+  snapshot_id?: string;
+  resource_name?: string;
+  resource_type?: string;
+  risk_score?: number;
+  risk_level?: string;
+  risk_signals?: Record<string, unknown>;
+  details?: {
+    admin_change?: { operation?: string };
+    azure_restore_mode?: string;
+    provider_may_continue?: boolean;
+    enrichment?: Record<string, unknown> & { sla_policy?: string; last_backup_at?: string };
+    risk_signals?: Record<string, unknown> & { risk_score?: number; risk_level?: string };
+  };
 }

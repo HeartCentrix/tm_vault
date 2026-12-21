@@ -91,9 +91,9 @@ export default function PowerBICallback() {
         try {
           await authService.handlePowerBICallback(tenantId, code, state);
           navigate(returnTo);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Power BI callback error:', err);
-          setError(`Failed to connect Power BI: ${err.message}`);
+          setError(`Failed to connect Power BI: ${err instanceof Error ? err.message : String(err)}`);
         }
       })();
     } else {

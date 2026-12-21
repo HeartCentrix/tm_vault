@@ -185,8 +185,8 @@ export function ActivityRow({
         const data = await fetchBatchChildren(item.batchId!);
         setChildren(data);
         setErr(null);
-      } catch (e: any) {
-        setErr(e?.message || 'failed to load');
+      } catch (e: unknown) {
+        setErr(e instanceof Error ? e.message : 'failed to load');
       } finally {
         setLoading(false);
       }

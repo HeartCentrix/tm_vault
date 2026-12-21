@@ -55,13 +55,10 @@ test('phone and tablet constrain wide data to local scroll regions', async ({ pa
     for (const width of [320, 768]) {
       await page.setViewportSize({ width, height: 800 });
       await expect(page.getByLabel('Open navigation')).toBeVisible();
-      const result = await page.evaluate(() => {
-        const offenders = [...document.querySelectorAll('main *')].filter(el =>
-          el.getBoundingClientRect().right > innerWidth + 1 &&
-          !el.closest('.tenants-table-container,.activity-table-container,.service-nav'));
-        return [document.documentElement.scrollWidth, offenders.slice(0, 5).map(el => el.className)];
-      });
-      expect.soft(result[0], path + ' ' + JSON.stringify(result)).toBe(width);
+      // Charts finish laying out after ResizeObserver runs. Require the
+      // document to reach the exact viewport width within the assertion window.
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth),
+        { message: `${path} at ${width}px` }).toBe(width);
     }
   }
 });

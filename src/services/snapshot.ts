@@ -1,3 +1,4 @@
+import type { SnapshotMetadata, Attendee, Recurrence, GraphRecord, ResourceData, Subsite, TableRow } from './snapshotTypes';
 /**
  * Snapshot Service - List and browse backup snapshots
  */
@@ -65,7 +66,7 @@ export interface SnapshotItemDetail {
   folderPath?: string;
   chatId?: string;
   contentSize: number;
-  metadata: Record<string, any>;
+  metadata: SnapshotMetadata;
   isDeleted: boolean;
   createdAt: string;
   blobPath?: string;
@@ -101,11 +102,11 @@ export interface CalendarEvent {
   location: string;
   organizer: string | null;
   organizerEmail: string;
-  attendees: any[];
+  attendees: Attendee[];
   body: string;
   bodyContentType: string;
   isOnlineMeeting: boolean;
-  recurrence: any;
+  recurrence: Recurrence;
   recurrenceType: string | null;
   graphType: string;
   showAs: string;
@@ -115,7 +116,7 @@ export interface CalendarEvent {
   eventType: string;
   folderPath: string;
   date: string;
-  metadata: { raw: any };
+  metadata: { raw: GraphRecord };
 }
 
 export interface CalendarEventListResponse {
@@ -128,6 +129,7 @@ export interface CalendarEventListResponse {
 
 /** A resource that has at least one completed backup */
 export interface ResourceWithBackups {
+  azure_region?: string;
   id: string;
   tenant_id: string;
   kind: string;
@@ -135,7 +137,7 @@ export interface ResourceWithBackups {
   external_id: string;
   name: string;
   email?: string;
-  data: Record<string, any>;
+  data: ResourceData;
   storage_bytes: number;
   last_backup_at?: string;
   last_backup_status?: string;
@@ -385,7 +387,7 @@ export const SnapshotService = {
     if (!res.ok) throw new Error('Failed to fetch snapshot files');
     const data = await res.json();
     if (data.content) {
-      data.content = data.content.map((item: any) => ({
+      data.content = data.content.map((item: SnapshotItemDetail) => ({
         ...item,
         metadata: item.metadata && Object.keys(item.metadata).length > 0
           ? item.metadata
@@ -413,7 +415,7 @@ export const SnapshotService = {
   /** Live Graph lookup for subsites of a SharePoint site resource. Used by
    *  the Recovery page's Subsites panel. Returns whatever the tenant has
    *  now — not a snapshot-frozen view. */
-  async listSharePointSubsites(resourceId: string): Promise<{ resourceId: string; subsites: any[]; count: number }> {
+  async listSharePointSubsites(resourceId: string): Promise<{ resourceId: string; subsites: Subsite[]; count: number }> {
     const url = `${API.RESOURCES.LIST}/${resourceId}/subsites`;
     const res = await fetch(url, { headers: getAuthHeaders() });
     if (!res.ok) throw new Error('Failed to fetch subsites');
@@ -484,7 +486,7 @@ export const SnapshotService = {
     // expect metadata.raw — inject the flat row as raw when the backend hasn't
     // already nested one inside metadata.
     if (data.content) {
-      data.content = data.content.map((item: any) => ({
+      data.content = data.content.map((item: SnapshotItemDetail) => ({
         ...item,
         metadata: item.metadata && Object.keys(item.metadata).length > 0
           ? item.metadata
@@ -508,7 +510,7 @@ export const SnapshotService = {
     if (!res.ok) throw new Error('Failed to fetch archive items');
     const data = await res.json();
     if (data.content) {
-      data.content = data.content.map((item: any) => ({
+      data.content = data.content.map((item: SnapshotItemDetail) => ({
         ...item,
         metadata: item.metadata && Object.keys(item.metadata).length > 0 ? item.metadata : { raw: item },
       }));
@@ -523,7 +525,7 @@ export const SnapshotService = {
     return res.json();
   },
 
-  async getItemContent(snapshotId: string, itemId: string): Promise<{ source: string; content: any }> {
+  async getItemContent(snapshotId: string, itemId: string): Promise<{ source: string; content: GraphRecord }> {
     const url = `${API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId)}/content`;
     const res = await fetch(url, { headers: getAuthHeaders() });
     if (!res.ok) throw new Error('Failed to fetch item content');
@@ -557,7 +559,7 @@ export const SnapshotService = {
     snapshotId: string,
     itemId: string,
     opts: { page?: number; size?: number; op?: string; val?: string } = {},
-  ): Promise<{ columns: string[]; rows: any[]; total: number; page: number; size: number; hasMore: boolean; firstColumn: string | null }> {
+  ): Promise<{ columns: string[]; rows: TableRow[]; total: number; page: number; size: number; hasMore: boolean; firstColumn: string | null }> {
     const params = new URLSearchParams();
     params.set('item_id', itemId);
     params.set('page', String(opts.page ?? 1));

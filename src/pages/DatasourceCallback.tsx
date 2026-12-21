@@ -65,9 +65,9 @@ export default function DatasourceCallback() {
           await authService.handleDatasourceConsentCallback(tenant, state);
           await refreshDataSources();
           navigate(returnTo);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Datasource consent callback error:', err);
-          setError(`Failed to connect data source: ${err.message}`);
+          setError(`Failed to connect data source: ${err instanceof Error ? err.message : String(err)}`);
         }
       })();
     } else {

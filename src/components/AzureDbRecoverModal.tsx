@@ -74,7 +74,7 @@ export default function AzureDbRecoverModal({
   // back-compat with callers; the Destination tenant is now picked
   // from the /azure/tenants list below.
   void _tenantDomain;
-  const meta = (resource.data || {}) as Record<string, any>;
+  const meta = (resource.data || {});
 
   // Pre-fill base — the DB name defaults to `<original>-<6 alphas>`
   // so the user doesn't clobber the source by accident. The suffix is
@@ -141,7 +141,7 @@ export default function AzureDbRecoverModal({
         const data = await res.json();
         const items = data.items || [];
         setTenants(items);
-        const current = items.find((t: any) => t.id === resource.tenant_id);
+        const current = items.find((t: { id: string }) => t.id === resource.tenant_id);
         setDestTenant((current?.id) || items[0]?.id || '');
       } catch { /* ignore */ }
       finally { setTenantsLoading(false); }
@@ -158,7 +158,7 @@ export default function AzureDbRecoverModal({
   // lowercase-no-spaces form before matching against AZURE_REGIONS.
   const sourceLocationRaw =
     meta.location || meta.azure_region ||
-    (resource as any).azure_region || '';
+    resource.azure_region || '';
   const sourceLocation = String(sourceLocationRaw).toLowerCase().replace(/\s+/g, '');
   const sourceSubscription = meta.subscription_id || meta.azure_subscription_id || '';
   const sourceResourceGroup = meta.resource_group || meta.azure_resource_group || '';
@@ -198,8 +198,8 @@ export default function AzureDbRecoverModal({
         setOpts(o);
         // Snap each pick to the first available option when the
         // current value isn't in the (possibly-narrower) new list.
-        const subIds: string[] = (o.subscriptions || []).map((s: any) => s.id);
-        const locNames: string[] = (o.locations || []).map((l: any) => l.name);
+        const subIds: string[] = (o.subscriptions || []).map((s: { id: string }) => s.id);
+        const locNames: string[] = (o.locations || []).map((l: { name: string }) => l.name);
         const rgList: string[] = o.resourceGroups || [];
         const srvObjs: Array<{ name: string; resourceGroup: string; location: string }> = o.servers || [];
         const srvNames: string[] = srvObjs.map(s => s.name);
@@ -244,7 +244,7 @@ export default function AzureDbRecoverModal({
       );
       if (!res.ok) return;
       const data = await res.json();
-      setSecrets((data.items || []).map((s: any) => ({ id: s.id, name: s.name, type: s.type })));
+      setSecrets((data.items || []).map((s: { id: string; name: string; type: string }) => ({ id: s.id, name: s.name, type: s.type })));
     } catch { /* ignore */ }
   }, [resource.tenant_id, loginType]);
 
@@ -304,8 +304,8 @@ export default function AzureDbRecoverModal({
         throw new Error(t || `HTTP ${res.status}`);
       }
       onClose();
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
     }

@@ -38,8 +38,8 @@ export default function ResourceGroupManager({ tenantId, policies }: Props) {
     try {
       const data = await listResourceGroups(tenantId);
       setGroups(data);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -52,7 +52,7 @@ export default function ResourceGroupManager({ tenantId, policies }: Props) {
     try {
       await deleteResourceGroup(g.id);
       setGroups(prev => prev.filter(x => x.id !== g.id));
-    } catch (e: any) { setError(e.message); }
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : String(e)); }
   }
 
   return (
@@ -176,8 +176,8 @@ function GroupEditor({ tenantId, policies, existing, onClose, onSaved }: EditorP
       await Promise.all(toDetach.map(pid => detachPolicyFromGroup(saved.id, pid)));
 
       onSaved();
-    } catch (e: any) {
-      setError(e.message || String(e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -210,14 +210,14 @@ function GroupEditor({ tenantId, policies, existing, onClose, onSaved }: EditorP
           <div className="rgm-grid-3">
             <label className="rgm-row">
               <span>Type</span>
-              <select value={g.groupType || 'DYNAMIC'} onChange={e => patch({ groupType: e.target.value as any })}>
+              <select value={g.groupType || 'DYNAMIC'} onChange={e => patch({ groupType: e.target.value as typeof g.groupType })}>
                 <option value="DYNAMIC">Dynamic (rule-based)</option>
                 <option value="STATIC">Static (explicit list)</option>
               </select>
             </label>
             <label className="rgm-row">
               <span>Match if</span>
-              <select value={g.combinator || 'AND'} onChange={e => patch({ combinator: e.target.value as any })}>
+              <select value={g.combinator || 'AND'} onChange={e => patch({ combinator: e.target.value as typeof g.combinator })}>
                 <option value="AND">All rules match</option>
                 <option value="OR">Any rule matches</option>
               </select>
@@ -236,10 +236,10 @@ function GroupEditor({ tenantId, policies, existing, onClose, onSaved }: EditorP
               </div>
               {(g.rules || []).map((rule, i) => (
                 <div key={i} className="rgm-rule">
-                  <select value={rule.field} onChange={e => updateRule(i, { field: e.target.value as any })}>
+                  <select value={rule.field} onChange={e => updateRule(i, { field: e.target.value as typeof rule.field })}>
                     {FIELDS.map(f => <option key={f} value={f}>{f}</option>)}
                   </select>
-                  <select value={rule.operator} onChange={e => updateRule(i, { operator: e.target.value as any })}>
+                  <select value={rule.operator} onChange={e => updateRule(i, { operator: e.target.value as typeof rule.operator })}>
                     {OPERATORS.map(o => <option key={o} value={o}>{o}</option>)}
                   </select>
                   <input type="text" value={rule.value} onChange={e => updateRule(i, { value: e.target.value })} placeholder={rule.operator === 'IN' ? 'a,b,c' : 'value'} />

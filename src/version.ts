@@ -5,5 +5,5 @@
  * "dev" for local `npm run dev` where the build-arg isn't set.
  */
 export const APP_VERSION: string =
-  ((import.meta as any).env?.VITE_APP_VERSION as string | undefined)?.trim() ||
+  (import.meta.env?.VITE_APP_VERSION as string | undefined)?.trim() ||
   'dev';

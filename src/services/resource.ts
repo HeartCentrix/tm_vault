@@ -48,7 +48,7 @@ export interface ResourceItem {
   external_id: string;
   name: string;
   email?: string;
-  data: Record<string, any>;
+  data: Record<string, unknown>;
   /** SharePoint site backed by an M365 group / Teams channel. Group
    * backups don't capture site content, so these are listed (badged)
    * rather than hidden behind the Groups & Teams tab. */
