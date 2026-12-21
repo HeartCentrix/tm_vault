@@ -347,7 +347,7 @@ export default function Activity() {
         if (taskStatus) params.status = taskStatus;
         const blob = await downloadActivityCSV(params);
         triggerDownload(blob, 'activities.csv');
-      } else {
+      } else if (viewType === 'audit') {
         if (auditActorType) params.actorType = auditActorType;
         if (auditAction) params.action = auditAction;
         if (retentionRunId) params.retentionRunId = retentionRunId;
@@ -610,6 +610,14 @@ export default function Activity() {
     );
   };
 
+  const changeDate = (setDate: (value: string) => void, value: string) => {
+    setDate(value);
+    // Dates are shared across tabs, so each tab needs its first page again.
+    setTaskPage(1);
+    setAuditPage(1);
+    setRiskPage(1);
+  };
+
   const resetFilters = () => {
     setStartDate('');
     setEndDate('');
@@ -792,7 +800,7 @@ export default function Activity() {
               value={startDate}
               max={endDate || undefined}
               aria-invalid={dateRangeInvalid || undefined}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => changeDate(setStartDate, e.target.value)}
             />
           </div>
           <div className="date-input-group">
@@ -803,7 +811,7 @@ export default function Activity() {
               value={endDate}
               min={startDate || undefined}
               aria-invalid={dateRangeInvalid || undefined}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => changeDate(setEndDate, e.target.value)}
             />
           </div>
           {dateRangeInvalid && (
@@ -879,6 +887,7 @@ export default function Activity() {
               <option value="CRITICAL">Critical</option>
               <option value="HIGH">High</option>
               <option value="MEDIUM">Medium</option>
+              <option value="LOW">Low</option>
             </select>
           </div>
         )}
@@ -891,14 +900,15 @@ export default function Activity() {
           Reset
         </button>
 
-        <button className="download-btn" onClick={handleDownload} disabled={downloading || totalItems === 0}>
+        {/* The Audit CSV endpoint does not support Risk filters. */}
+        {viewType !== 'risk' && <button className="download-btn" onClick={handleDownload} disabled={loading || downloading || dateRangeInvalid || totalItems === 0}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}>
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
           {downloading ? 'Downloading...' : 'Download'}
-        </button>
+        </button>}
 
         <div className="view-toggle">
           <button

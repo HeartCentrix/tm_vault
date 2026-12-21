@@ -122,3 +122,37 @@ test('provider waiting remains active until its durable receipt settles', async 
   await expect(row).toContainText('Done');
   await expect(row).not.toContainText('In Progress');
 });
+
+test('Activity date changes restart pagination and preserve status', async ({ page }) => {
+  const state = await fixture(page);
+  state.payload = { ...activity(), total: 101, has_more: true };
+  await page.goto('/activity');
+  await expect(page.getByText('Mailbox', { exact: true })).toBeVisible();
+  const query = (field: string, value: string) => page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/activity') && url.searchParams.get(field) === value;
+  }, { timeout: 5000 });
+  const status = query('status', 'In Progress');
+  await page.locator('.inline-filters select').last().selectOption('In Progress');
+  await status;
+  for (const [label, field] of [['Start date', 'start_date'], ['End date', 'end_date']]) {
+    const second = query('page', '2');
+    await page.getByRole('button', { name: /Next/ }).first().click();
+    await second;
+    const filtered = query(field, '2026-02-28');
+    await page.getByLabel(label).fill('2026-02-28');
+    const params = new URL((await filtered).url()).searchParams;
+    expect(params.get('page')).toBe('1');
+    expect(params.get('status')).toBe('In Progress');
+  }
+});
+
+test('Risk filters never offer an unrelated Audit CSV', async ({ page }) => {
+  await fixture(page);
+  await page.goto('/activity');
+  await page.getByRole('button', { name: 'Risk', exact: true }).click();
+  await expect(page.getByText('All Risk Levels', { exact: true })).toBeAttached();
+  await expect(page.locator('.download-btn')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Audit', exact: true }).click();
+  await expect(page.locator('.download-btn')).toBeVisible();
+});
