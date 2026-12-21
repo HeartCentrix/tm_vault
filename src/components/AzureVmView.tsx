@@ -1,3 +1,4 @@
+import { groupVmItems } from '../utils/vmItems';
 import type { SnapshotItemDetail } from '../services/snapshot';
 import type { VmConfig, VolumeFile, NicRef, Extension, IpConfiguration } from '../services/azureTypes';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -843,18 +844,17 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
     return () => { cancelled = true; };
   }, [latestSnapshot?.id]);
 
-  const byType = (suffix: string) => items.filter(i => (i.itemType || '').toUpperCase() === `AZURE_VM_${suffix}`);
-
-  const configItem = useMemo(() => byType('CONFIG')[0] || null, [items]);
+  const { configItem, disks, volumes, nics, pips } = useMemo(() => groupVmItems(items), [items]);
   const cfg = configItem?.metadata || {};
-
-  const disks = useMemo(() => byType('DISK'), [items]);
-  const volumes = useMemo(() => byType('VOLUME'), [items]);
-  const nics = useMemo(() => byType('NIC'), [items]);
-  const pips = useMemo(() => byType('PUBLIC_IP'), [items]);
-
-  const activeList = activeTab === 'disks' ? disks : activeTab === 'volumes' ? volumes
-    : activeTab === 'network_interfaces' ? nics : activeTab === 'public_ips' ? pips : [];
+  const activeList = useMemo(() => {
+    switch (activeTab) {
+      case 'disks': return disks;
+      case 'volumes': return volumes;
+      case 'network_interfaces': return nics;
+      case 'public_ips': return pips;
+      default: return [];
+    }
+  }, [activeTab, disks, volumes, nics, pips]);
 
   const allChecked = activeList.length > 0 && activeList.every(i => selectedItems.has(i.id));
   const toggleAll = () => onSelectAll(activeList.map(i => i.id), !allChecked);

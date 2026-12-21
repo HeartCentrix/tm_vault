@@ -390,7 +390,7 @@ function EmailMessage({ item }: { item: RecoveryItem }) {
   const toList: Recipient[] = raw.toRecipients || [];
   const ccList: Recipient[] = raw.ccRecipients || [];
   const subject = raw.subject || item.subject || item.name || '(No subject)';
-  const bodyContent = bodyRaw.body?.content || item.body || item.preview || item.bodyPreview || '';
+  const bodyContent = String(bodyRaw.body?.content || item.body || item.preview || item.bodyPreview || '');
   const isHtml = bodyRaw.body?.contentType === 'html';
   const sentAt = raw.sentDateTime || raw.receivedDateTime || item.date;
   const fromStr = [from.name, from.address ? `<${from.address}>` : ''].filter(Boolean).join(' ') || item.from || '—';
@@ -448,7 +448,7 @@ function EmailMessage({ item }: { item: RecoveryItem }) {
   const renderedBody = useMemo(() => {
     if (!isHtml || !bodyContent) return bodyContent;
     if (!cidBlobUrls?.size) return bodyContent;
-    return String(bodyContent).replace(
+    return bodyContent.replace(
       /src=(["'])cid:<?([^"'>]+?)>?\1/gi,
       (match, q, cid) => {
         const url = cidBlobUrls.get(String(cid).toLowerCase());
