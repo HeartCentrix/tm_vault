@@ -114,9 +114,7 @@ class AuthService {
       const detail = typeof body?.detail === 'string' ? body.detail : '';
       throw new Error(detail || `OAuth callback failed: ${res.status} ${res.statusText}`);
     }
-    const data = await res.json();
-    this.storeTokens(data);
-    return data;
+    return res.json();
   }
 
   async handleDatasourceCallback(code: string, state?: string): Promise<ConnectionResult> {
@@ -156,7 +154,7 @@ class AuthService {
     return res.json();
   }
 
-  async handlePowerBICallback(tenantId: string, code: string, state?: string): Promise<ConsentResult> {
+  async handlePowerBICallback(tenantId: string, code: string, state?: string): Promise<AdminConsentResponse> {
     const res = await fetch(API.AUTH.POWER_BI_CALLBACK, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -169,7 +167,7 @@ class AuthService {
     return res.json();
   }
 
-  async refreshToken(_refreshToken?: string): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
+  async refreshToken(): Promise<{ accessToken: string; refreshToken: string; expiresIn: number }> {
     // The refresh token rides in an HttpOnly cookie now; the body is empty.
     const res = await fetch(API.AUTH.REFRESH, {
       method: 'POST',
@@ -198,17 +196,6 @@ class AuthService {
     const user = await res.json();
     this.storeUser(user);
     return user;
-  }
-
-  // Tokens live in HttpOnly cookies set by the backend — JS never sees them
-  // (XSS can no longer steal the access token from localStorage). The cookies
-  // travel automatically with every fetch() because main.tsx patches fetch
-  // to default `credentials: 'include'`. The methods below remain for
-  // backward compatibility with existing call sites; getToken returns null
-  // and the gateway picks the cookie up instead of the (junk) Bearer header.
-  storeTokens(_data: { accessToken: string; refreshToken: string }): void {
-    // No-op: backend Set-Cookie does the storage. Kept so existing callers
-    // that invoke this after handleOAuthCallback() / refreshToken() build.
   }
 
   storeUser(user: User): void {
@@ -315,11 +302,4 @@ interface ConnectionResult {
   tenantId: string;
   tenantName: string;
   discoveryStatus: string;
-}
-
-interface ConsentResult {
-  tenantId: string;
-  consentType: string;
-  message: string;
-  consentedAt: string;
 }
