@@ -1,3 +1,5 @@
+import { retentionActions } from '../services/retentionActions';
+import { RetentionAudit } from '../components/RetentionAudit';
 import { exportActions, recoveryActions } from '../services/recoveryActions';
 import { downloadActions } from '../services/downloadActions';
 import { DownloadAudit } from '../components/DownloadAudit';
@@ -49,6 +51,7 @@ export default function Activity() {
 
   // Audit filters
   const [auditActorType, setAuditActorType] = useState('');
+  const [retentionRunId, setRetentionRunId] = useState('');
   const [auditAction, setAuditAction] = useState('');
 
   // Risk filters
@@ -185,7 +188,7 @@ export default function Activity() {
 
   useEffect(() => {
     fetchData();
-  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, riskLevel, taskPage, auditPage, riskPage, riskSort, riskOrder]);
+  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, retentionRunId, riskLevel, taskPage, auditPage, riskPage, riskSort, riskOrder]);
 
   // Silent polling — every 8s while the current list contains any
   // in-flight backup/restore (In Progress). Auto-stops the moment every
@@ -291,6 +294,7 @@ export default function Activity() {
           endDate,
           actorType: auditActorType || undefined,
           action: auditAction || undefined,
+          retentionRunId: retentionRunId || undefined,
           page: auditPage,
           size: pageSize,
         };
@@ -321,7 +325,7 @@ export default function Activity() {
       if (inFlightRef.current === ctl) inFlightRef.current = null;
       if (gen === reqGenRef.current) setLoading(false);
     }
-  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, riskLevel, taskPage, auditPage, riskPage, minRiskScore, effectiveTenantId, effectiveServiceType, dateRangeInvalid, riskSort, riskOrder]);
+  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, retentionRunId, riskLevel, taskPage, auditPage, riskPage, minRiskScore, effectiveTenantId, effectiveServiceType, dateRangeInvalid, riskSort, riskOrder]);
 
   // Drop any in-flight request when the page unmounts so its response can't
   // resolve into a dead component.
@@ -345,6 +349,7 @@ export default function Activity() {
       } else {
         if (auditActorType) params.actorType = auditActorType;
         if (auditAction) params.action = auditAction;
+        if (retentionRunId) params.retentionRunId = retentionRunId;
         const blob = await downloadAuditCSV(params);
         triggerDownload(blob, 'audit-log.csv');
       }
@@ -611,6 +616,7 @@ export default function Activity() {
     setTaskStatus('');
     setAuditActorType('');
     setAuditAction('');
+    setRetentionRunId('');
     setRiskLevel('');
     setTaskPage(1);
     setAuditPage(1);
@@ -674,26 +680,33 @@ export default function Activity() {
         <tr><td colSpan={5} className="empty-cell">No audit logs found</td></tr>
       );
     }
-    return audits.map((audit) => (
-      <tr key={audit.id} onClick={() => handleAuditClick(audit)} className="clickable-row">
-        <td>{formatDate(audit.date)}</td>
-        <td className="actor-cell">
-          <span className="actor-type">{audit.actor}</span>
-          {audit.actor_email && <span className="actor-email">{audit.actor_email}</span>}
-        </td>
-        <td><span className="operation-badge">{audit.adminOperation ?? audit.operation}</span>{audit.adminOperation && <div>{audit.outcome}</div>}</td>
-        <td className="object-cell">{audit.object}</td>
-        <td className="risk-cell">
-          {audit.risk_signals ? (
-            <span onClick={(e) => { e.stopPropagation(); handleViewRawDetails(audit); }}>
-              {getRiskBadge(audit.risk_level || 'MEDIUM', audit.risk_score || 0)}
-            </span>
-          ) : (
-            <span className="risk-none">—</span>
-          )}
-        </td>
-      </tr>
-    ));
+    return audits.map((audit) => {
+      const label = audit.adminOperation ?? (Object.hasOwn(retentionActions, audit.operation)
+        ? retentionActions[audit.operation] : undefined);
+      return (
+        <tr key={audit.id} onClick={() => handleAuditClick(audit)} className="clickable-row">
+          <td>{formatDate(audit.date)}</td>
+          <td className="actor-cell">
+            <span className="actor-type">{audit.actor}</span>
+            {audit.actor_email && <span className="actor-email">{audit.actor_email}</span>}
+          </td>
+          <td>
+            <span className="operation-badge">{label ?? audit.operation}</span>
+            {label && <div>{audit.outcome}</div>}
+          </td>
+          <td className="object-cell">{audit.object}</td>
+          <td className="risk-cell">
+            {audit.risk_signals ? (
+              <span onClick={(e) => { e.stopPropagation(); handleViewRawDetails(audit); }}>
+                {getRiskBadge(audit.risk_level || 'MEDIUM', audit.risk_score || 0)}
+              </span>
+            ) : (
+              <span className="risk-none">—</span>
+            )}
+          </td>
+        </tr>
+      );
+    });
   }
 
   function renderRiskRows() {
@@ -830,8 +843,15 @@ export default function Activity() {
               <option value="SYSTEM">System</option>
               <option value="WORKER">Worker</option>
             </select>
-            <select value={auditAction} onChange={(e) => { setAuditAction(e.target.value); setAuditPage(1); }}>
+            {retentionRunId && <button type="button" title={retentionRunId} onClick={() => {
+              setRetentionRunId('');
+              setAuditPage(1);
+            }}>Clear run {retentionRunId.slice(0, 8)} ×</button>}
+            <select value={auditAction} onChange={(e) => { setAuditAction(e.target.value); setRetentionRunId(''); setAuditPage(1); }}>
               <option value="">All Actions</option>
+              {Object.entries(retentionActions).map(([action, label]) => (
+                <option key={action} value={action}>{label}</option>
+              ))}
               <option value="ADMIN_CHANGES">Admin changes</option>
               <option value="BACKUP_COMPLETED">Backup Completed</option>
               <option value="BACKUP_FAILED">Backup Failed</option>
@@ -1051,6 +1071,15 @@ export default function Activity() {
                   {selectedAudit.actor_email && ` ${selectedAudit.actor_email}`}
                 </span>
               </div>
+              <RetentionAudit event={selectedAudit} onRun={id => {
+                setRetentionRunId(id);
+                setAuditAction('RETENTION');
+                setAuditActorType('');
+                setStartDate('');
+                setEndDate('');
+                setAuditPage(1);
+                closeModal();
+              }} />
               <AdminAudit event={selectedAudit} />
               <RecoveryAudit event={selectedAudit} />
               <DownloadAudit event={selectedAudit} />

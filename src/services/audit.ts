@@ -30,6 +30,7 @@ export interface AuditListParams {
   actorType?: string;
   action?: string;
   resourceId?: string;
+  retentionRunId?: string;
   page?: number;
   size?: number;
 }
@@ -110,6 +111,7 @@ export async function getAudits(params?: AuditListParams): Promise<AuditListResp
   if (params?.actorType) queryParams.append('actorType', params.actorType);
   if (params?.action) queryParams.append('action', params.action);
   if (params?.resourceId) queryParams.append('resourceId', params.resourceId);
+  if (params?.retentionRunId) queryParams.append('retentionRunId', params.retentionRunId);
   if (params?.page) queryParams.append('page', params.page.toString());
   if (params?.size) queryParams.append('size', params.size.toString());
 
@@ -179,6 +181,7 @@ export async function downloadAuditCSV(params?: AuditListParams): Promise<Blob> 
   if (params?.actorType) queryParams.append('actorType', params.actorType);
   if (params?.action) queryParams.append('action', params.action);
   if (params?.resourceId) queryParams.append('resourceId', params.resourceId);
+  if (params?.retentionRunId) queryParams.append('retentionRunId', params.retentionRunId);
 
   const queryString = queryParams.toString();
   if (queryString) url += `?${queryString}`;
