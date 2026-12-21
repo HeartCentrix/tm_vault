@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SnapshotService, type StorageSummary } from '../services/snapshot';
+import { backupTooltip } from '../utils/backupTooltip';
 import './BackupSizeSummary.css';
 
 interface Props {
@@ -46,11 +47,10 @@ function fmtLongDate(d: Date): string {
  * from the StorageSummary the backend hands us.
  */
 export default function BackupSizeSummary({ summary: passed, resourceId }: Props) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<{ index: number; style: ReturnType<typeof backupTooltip> } | null>(null);
+  const hoverIdx = hover?.index;
   const [fetched, setFetched] = useState<StorageSummary | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const chartRef = useRef<HTMLDivElement>(null);
 
   // If the parent didn't pre-load the summary, fetch it ourselves.
   useEffect(() => {
@@ -110,28 +110,6 @@ export default function BackupSizeSummary({ summary: passed, resourceId }: Props
   const todayIdx = 3;
   const hoveredPoint = hoverIdx != null ? series[hoverIdx] : null;
 
-  const tipOffsetX = 12;
-  const tipOffsetY = 14;
-  const approxTipW = 150;
-  const approxTipH = 52;
-  const containerW = chartRef.current?.clientWidth ?? 260;
-  const containerH = chartRef.current?.clientHeight ?? 70;
-
-  const tipStyle: React.CSSProperties = {};
-  if (cursorPos) {
-    const roomRight = containerW - cursorPos.x;
-    if (roomRight >= approxTipW + tipOffsetX) {
-      tipStyle.left = cursorPos.x + tipOffsetX;
-    } else {
-      tipStyle.left = Math.max(0, cursorPos.x - tipOffsetX - approxTipW);
-    }
-    if (cursorPos.y - tipOffsetY - approxTipH >= 0) {
-      tipStyle.top = Math.max(0, cursorPos.y - tipOffsetY - approxTipH);
-    } else {
-      tipStyle.top = Math.min(containerH - approxTipH, cursorPos.y + tipOffsetY);
-    }
-  }
-
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = e.currentTarget;
     const rect = svg.getBoundingClientRect();
@@ -147,12 +125,10 @@ export default function BackupSizeSummary({ summary: passed, resourceId }: Props
         bestI = i;
       }
     }
-    setHoverIdx(bestI);
-    setCursorPos({ x: pxX, y: pxY });
+    setHover({ index: bestI, style: backupTooltip(pxX, pxY, rect.width, rect.height) });
   };
   const handleMouseLeave = () => {
-    setHoverIdx(null);
-    setCursorPos(null);
+    setHover(null);
   };
 
   // Loading / empty / error states.
@@ -185,7 +161,7 @@ export default function BackupSizeSummary({ summary: passed, resourceId }: Props
         </div>
       </div>
 
-      <div className="bss-chart" ref={chartRef}>
+      <div className="bss-chart">
         <svg
           viewBox={`0 0 ${W} ${H}`}
           width="100%"
@@ -284,10 +260,10 @@ export default function BackupSizeSummary({ summary: passed, resourceId }: Props
           </text>
         </svg>
 
-        {hoverIdx != null && hoveredPoint && cursorPos && (
+        {hoverIdx != null && hoveredPoint && hover && (
           <div
             className="bss-tooltip"
-            style={tipStyle}
+            style={hover.style}
             role="tooltip"
           >
             <div className="bss-tip-date">{fmtLongDate(hoveredPoint.date)}</div>
