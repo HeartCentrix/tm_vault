@@ -95,3 +95,42 @@ body:has(.nav-drawer[open]) { overflow: hidden; }
   .header .selector-btn .home-icon { display: none; }
   .header .version-badge { font-size: 10px; padding-inline: 3px; }
 }
+
+.skip-nav {
+  position: fixed;
+  top: 6px;
+  left: 6px;
+  z-index: 3000;
+  padding: 10px 16px;
+  background: #fff;
+  color: #231f20;
+  transform: translateY(-150%);
+}
+.skip-nav:focus { transform: none; }
+html body :is(a, button, input, textarea, select, [tabindex="0"]):focus-visible {
+  outline: 3px solid var(--tm-accent-soft, #a41038) !important;
+  outline-offset: 2px;
+  scroll-margin-top: 72px;
+}
+.header button.dropdown-item, .header button.avatar, .tenants-page button.tenant-name {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.header button.dropdown-item { width: 100%; }
+.tenants-page button.tenant-name { color: inherit; text-decoration: underline; }
+dialog.source-dialog {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+}
+dialog.source-dialog .modal-content { overflow: auto; max-height: 94dvh; }
+body:has(.source-dialog[open]) { overflow: hidden; }
+@media (max-width: 480px) {
+  dialog.source-dialog .modal-content .modal-body .data-sources-grid { grid-template-columns: 1fr; }
+}

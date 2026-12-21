@@ -31,6 +31,8 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
   const [dataSources, setDataSources] = useState<DataSourceType[]>([]);
   const theme = useSyncExternalStore(window.tmTheme.subscribe, window.tmTheme.current);
   const toggleTheme = () => window.tmTheme.choose(theme === 'dark' ? 'light' : 'dark');
+  const sourceTrigger = useRef<HTMLButtonElement>(null);
+  const accountTrigger = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -65,6 +67,16 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
     setIsUserMenuOpen(!isUserMenuOpen);
   };
 
+  const dismissSources = () => {
+    sourceTrigger.current?.focus();
+    setIsDropdownOpen(false);
+  };
+
+  const dismissAccount = () => {
+    accountTrigger.current?.focus();
+    setIsUserMenuOpen(false);
+  };
+
   // Close dropdowns on outside click
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -90,8 +102,12 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
           </button>
         )}
         <div className="header-left">
-          <div className="data-source-selector" ref={dropdownRef}>
-            <button className="selector-btn" onClick={toggleDropdown}>
+          <div className="data-source-selector" ref={dropdownRef}
+            onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setIsDropdownOpen(false); }}
+            onKeyDown={e => { if (e.key === 'Escape' && isDropdownOpen) dismissSources(); }}>
+            <button className="selector-btn" ref={sourceTrigger} onClick={toggleDropdown}
+              aria-label={`Choose data source, ${displaySourceName}`} aria-expanded={isDropdownOpen}
+              aria-controls={isDropdownOpen ? 'source-picker' : undefined}>
               <svg className="home-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
                 <polyline points="9 22 9 12 15 12 15 22"/>
@@ -103,14 +119,14 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
             </button>
 
             {isDropdownOpen && (
-              <div className="dropdown-menu">
+              <div className="dropdown-menu" id="source-picker">
                 {selectedSource && (
                   <div className="dropdown-header">
                     <div className={`header-icon ${selectedSource.type === 'azure' ? 'azure' : 'microsoft'}`}>
                       {selectedSource.type === 'azure' ? <AzureLogo /> : <MicrosoftLogo />}
                     </div>
                     <span className="header-tenant-name">{selectedSource.name}</span>
-                    <button className="collapse-btn" onClick={selectAllDataSources}>
+                    <button className="collapse-btn" aria-label="Clear data source selection" onClick={selectAllDataSources}>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <polyline points="18 15 12 9 6 15"/>
                       </svg>
@@ -121,14 +137,14 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
                 <div className="dropdown-search">
                   <input
                     type="text"
-                    placeholder="Search"
+                    aria-label="Filter data sources" placeholder="Search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                   />
                 </div>
 
                 <div className="dropdown-section">
-                  <div
+                  <button
                     className={`dropdown-item ${!selectedSource ? 'active' : ''}`}
                     onClick={selectAllDataSources}
                   >
@@ -137,26 +153,27 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
                       <polyline points="9 22 9 12 15 12 15 22"/>
                     </svg>
                     <span>All data sources</span>
-                  </div>
+                  </button>
                 </div>
 
                 {filteredDataSources.length > 0 && (
                   <div className="dropdown-section">
                     <div className="dropdown-label">Data sources</div>
                     {filteredDataSources.map((source) => (
-                      <div
-                        key={source.id}
+                      <button
+                        key={`${source.id}-${source.type}`}
+                        aria-label={`Open ${source.name} ${source.type === 'm365' ? 'Microsoft 365' : 'Azure'}`}
                         className={`dropdown-item ${selectedSource?.id === source.id && selectedSource?.type === source.type ? 'active' : ''}`}
                         onClick={() => selectDataSource(source)}
                       >
                         {source.type === 'm365' ? (
-                          <div className="source-icon microsoft">
+                          <span className="source-icon microsoft">
                             <MicrosoftLogo />
-                          </div>
+                          </span>
                         ) : source.type === 'azure' ? (
-                          <div className="source-icon azure">
+                          <span className="source-icon azure">
                             <AzureLogo />
-                          </div>
+                          </span>
                         ) : null}
                         <span>{source.name}</span>
                         {source.status === 'DISCOVERING' && (
@@ -165,19 +182,22 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
                         {source.status === 'ACTIVE' && (
                           <span className="status-badge active">Active</span>
                         )}
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
 
                 <div className="dropdown-section">
-                  <div className="dropdown-item add-source" onClick={onOpenAddSource}>
+                  <button className="dropdown-item add-source" aria-haspopup="dialog" onClick={() => {
+                    dismissSources();
+                    onOpenAddSource();
+                  }}>
                     <svg className="add-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <line x1="12" y1="5" x2="12" y2="19"/>
                       <line x1="5" y1="12" x2="19" y2="12"/>
                     </svg>
                     <span>Add data source</span>
-                  </div>
+                  </button>
                 </div>
               </div>
             )}
@@ -207,16 +227,20 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
             )}
           </button>
 
-          <div className="user-menu" ref={userMenuRef}>
-            <div className="avatar" onClick={toggleUserMenu}>
+          <div className="user-menu" ref={userMenuRef}
+            onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setIsUserMenuOpen(false); }}
+            onKeyDown={e => { if (e.key === 'Escape' && isUserMenuOpen) dismissAccount(); }}>
+            <button className="avatar" onClick={toggleUserMenu} aria-label="Account options"
+              ref={accountTrigger} aria-expanded={isUserMenuOpen}
+              aria-controls={isUserMenuOpen ? 'account-options' : undefined}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
                 <circle cx="12" cy="7" r="4"/>
               </svg>
-            </div>
+            </button>
 
             {isUserMenuOpen && (
-              <div className="user-dropdown">
+              <div className="user-dropdown" id="account-options">
                 <div className="user-info">
                   <div className="user-name">{(() => { try { return JSON.parse(localStorage.getItem('user') || '{}').name || 'User'; } catch { return 'User'; } })()}</div>
                   <div className="user-email">{(() => { try { return JSON.parse(localStorage.getItem('user') || '{}').email || ''; } catch { return ''; } })()}</div>
@@ -224,7 +248,7 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
                 <div className="dropdown-divider"></div>
                 <button className="use-system-theme" onClick={() => {
                   window.tmTheme.choose('system');
-                  setIsUserMenuOpen(false);
+                  dismissAccount();
                 }}>Use system theme</button>
                 <button className="logout-item" onClick={() => {
                   localStorage.removeItem('access_token');

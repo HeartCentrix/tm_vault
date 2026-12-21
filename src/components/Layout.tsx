@@ -52,6 +52,7 @@ export default function Layout() {
 
   return (
     <>
+      <a className="skip-nav" href="#main-content">Skip to main content</a>
       {compact ? (
         <dialog className="nav-drawer" aria-label="Main navigation" ref={drawer}
           onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
@@ -66,7 +67,7 @@ export default function Layout() {
         onSelectSource={setSelectedSource}
         onOpenAddSource={() => setIsAddSourceModalOpen(true)}
       />
-      <main className="main-content">
+      <main id="main-content" tabIndex={-1} className="main-content">
         <ServiceNav />
         <Outlet />
       </main>

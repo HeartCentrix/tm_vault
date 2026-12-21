@@ -82,7 +82,7 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           announced as generic containers rather than links, and offered no
           href for middle-click / open-in-new-tab (BUG-007). onClick still
           drives the SPA navigation; the href is what makes them links. */}
-      <nav className="nav-menu">
+      <nav className="nav-menu" aria-label="Primary">
         {menuItems.map((item) => {
           const active = isRouteActive(item.route);
           return (
