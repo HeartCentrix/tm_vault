@@ -31,6 +31,8 @@ export interface ExportJob {
   waiting?: boolean;
   cancelling?: boolean;
   cancelError?: string;
+  retryable?: boolean;
+  downloading?: boolean;
 }
 
 type Listener = () => void;
@@ -40,6 +42,13 @@ const jobs = new Map<string, ExportJob>();
 const cancelUrls = new Map<string, string>(); // server-side cancel endpoint
 const stoppers = new Map<string, () => void>(); // client-side stop (e.g. close SSE)
 const requests = new Map<string, AbortController>();
+interface Delivery {
+  fallbackName: string;
+  unavailable: number;
+  partial?: boolean;
+  reason?: string;
+}
+const deliveries = new Map<string, Delivery>();
 const listeners = new Set<Listener>();
 let snapshot: ExportJob[] = [];
 
@@ -64,6 +73,7 @@ function set(id: string, patch: Partial<ExportJob>) {
 function remove(id: string) {
   requests.get(id)?.abort();
   requests.delete(id);
+  deliveries.delete(id);
   const existed = jobs.delete(id);
   cancelUrls.delete(id);
   stoppers.delete(id);
@@ -78,8 +88,50 @@ function browserDownload(url: string, filename: string) {
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  try { a.click(); } finally { document.body.removeChild(a); }
+}
+
+function downloadError(status: number) {
+  switch (status) {
+    case 401: return 'Sign in again to download the export.';
+    case 403: return 'You do not have permission to download this export.';
+    case 404: return 'Export file unavailable. Create a new export.';
+    case 422: return 'Export produced no file. Check Activity for failed items.';
+    case 200: return 'Unexpected download response. Check your session and try again.';
+    default: return 'Download failed. Check your connection and try again.';
+  }
+}
+
+async function deliver(id: string, file: Delivery) {
+  const request = new AbortController();
+  requests.get(id)?.abort();
+  requests.set(id, request);
+  const { signal } = request;
+  deliveries.set(id, file);
+  set(id, { status: 'running', downloading: true, retryable: false, error: undefined });
+  let failure = 0;
+  try {
+    // All current workers (including chat) publish the authenticated
+    // job-service route. Never navigate to a raw URL from a progress event.
+    const url = API.EXPORT.DOWNLOAD(id);
+    const response = await fetch(url + '?probe=true', { signal, cache: 'no-store' });
+    void response.body?.cancel().catch(() => {});
+    if (signal.aborted || !exportJobs.canDownload(id)) return;
+    const disposition = response.headers.get('Content-Disposition') || '';
+    if (response.status !== 200 || !/^attachment(?:;|$)/i.test(disposition)) {
+      failure = response.status;
+      throw new Error('File unavailable');
+    }
+    const name = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+    browserDownload(url, name || file.fallbackName);
+    deliveries.delete(id);
+    exportJobs.markReady(id, file.unavailable, file.partial, file.reason);
+  } catch {
+    if (signal.aborted) return;
+    const retryable = !failure || failure >= 500 || [408, 429].includes(failure);
+    if (!retryable) deliveries.delete(id);
+    set(id, { status: 'failed', downloading: false, retryable, error: downloadError(failure) });
+  }
 }
 
 // Poll gap grows with the job's age (~10% of elapsed time, so a long job adds at most ~10% latency), capped.
@@ -99,6 +151,10 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
     try {
       const res = await fetch(`${API.BASE_URL}/jobs/${jobId}`, { signal });
       if (signal.aborted) return;
+      if (res.status === 401 || res.status === 403) {
+        set(jobId, { status: 'failed', error: downloadError(res.status) });
+        return;
+      }
       if (res.status === 404) {
         set(jobId, { status: 'failed', error: 'This export no longer exists — check Activity.' });
         return;
@@ -124,22 +180,10 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
         finishedDuringCancel(jobId);
         return;
       }
-      try {
-        // Headers only: confirms the server will serve it (an error must not be saved as the file),
-        // and names it; the body is dropped unread and the browser fetches it below.
-        const dl = await fetch(API.EXPORT.DOWNLOAD(jobId), { signal });
-        void dl.body?.cancel().catch(() => {});
-        if (signal.aborted || !exportJobs.canDownload(jobId)) return;
-        if (!dl.ok) throw new Error('Download failed');
-        const cd = dl.headers.get('Content-Disposition') || '';
-        const m = cd.match(/filename="?([^"]+)"?/i);
-        browserDownload(API.EXPORT.DOWNLOAD(jobId), m ? m[1] : fallbackName);
-        exportJobs.markReady(jobId, unavailableAttachmentCount(job), job.status === 'PARTIAL', job.outcome?.summary ?? undefined);
-      } catch {
-        if (signal.aborted) return;
-        set(jobId, { status: 'failed', error: 'Download failed — try again from Activity.' });
-      }
-      return;
+      return deliver(jobId, {
+        fallbackName, unavailable: unavailableAttachmentCount(job),
+        partial: job.status === 'PARTIAL', reason: job.outcome?.summary ?? undefined,
+      });
     }
     if (job.status === 'FAILED' || job.status === 'CANCELLED') {
       if (job.status === 'CANCELLED') remove(jobId);
@@ -154,6 +198,16 @@ function finishedDuringCancel(id: string) {
 }
 
 export const exportJobs = {
+  downloadChat(id: string, result: unknown) {
+    if (!exportJobs.canDownload(id) || deliveries.has(id)) return;
+    return deliver(id, {
+      fallbackName: `teams-chat-${id.slice(0, 8)}.zip`, unavailable: unavailableAttachmentCount(result),
+    });
+  },
+  retryDownload(id: string) {
+    const file = deliveries.get(id);
+    if (file && jobs.get(id)?.retryable) return deliver(id, file);
+  },
   canDownload(id: string) {
     const job = jobs.get(id);
     return job?.status === 'running' && !job.cancelling && !job.cancelError;
@@ -182,7 +236,7 @@ export const exportJobs = {
   },
   markReady(id: string, unavailable = 0, partial = false, reason?: string) {
     if (!exportJobs.canDownload(id)) return;
-    set(id, { status: 'ready', unavailable, partial, reason });
+    set(id, { status: 'ready', downloading: false, unavailable, partial, reason });
     // Clear the "downloaded" toast; a warning stays until the user dismisses it.
     if (!unavailable && !partial) setTimeout(() => remove(id), 8000);
   },

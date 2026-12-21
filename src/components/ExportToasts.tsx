@@ -38,13 +38,19 @@ export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
         <div className="export-toast__sub">
           {running && job.cancelling && 'Cancelling export…'}
           {running && job.cancelError}
-          {running && !job.cancelling && !job.cancelError && (job.waiting
+          {running && !job.cancelling && !job.cancelError && job.downloading && 'Checking download…'}
+          {running && !job.cancelling && !job.cancelError && !job.downloading && (job.waiting
             ? `Waiting for a free download slot… ${fmtElapsed(now - job.startedAt)} — starts automatically`
             : `Preparing export… ${fmtElapsed(now - job.startedAt)} — runs in the background`)}
           {/* Handed to the browser's downloader (streams to disk), not held by the tab. */}
           {job.status === 'ready' && (note ? `${DOWNLOADING} · ${note}` : DOWNLOADING)}
           {job.status === 'failed' && (job.error || 'Export failed')}
         </div>
+        {job.status === 'failed' && job.retryable && (
+          <button className="export-toast__retry" onClick={() => void exportJobs.retryDownload(job.id)}>
+            Retry download
+          </button>
+        )}
       </div>
       {job.cancelError && (
         <button className="export-toast__close" aria-label="Dismiss cancellation warning"

@@ -283,41 +283,71 @@ export const RecoveryService = {
     // Don't pass the token in the URL — that leaks it into server logs and
     // browser history, and it isn't readable from JS in any case now.
     const es = new EventSource(url, { withCredentials: true });
-    let fallback: number | null = null;
-
-    es.addEventListener('cancelled', () => {
+    let fallback: number | undefined;
+    const request = new AbortController();
+    const { signal } = request;
+    const stop = () => {
+      request.abort();
       es.close();
+      if (fallback !== undefined) window.clearTimeout(fallback);
+    };
+    const fail = (code: string) => {
+      stop();
+      cb.onError({ code });
+    };
+    const cancelled = () => {
+      if (signal.aborted) return;
+      stop();
       cb.onCancelled?.();
-    });
+    };
+    const complete = (file: Parameters<typeof cb.onComplete>[0]) => {
+      if (signal.aborted) return;
+      if (!file?.url) return fail('Export produced no file. Check Activity.');
+      stop();
+      cb.onComplete(file);
+    };
+    const poll = async () => {
+      if (signal.aborted) return;
+      try {
+        const response = await fetch(url, { headers: getAuthHeaders(), signal });
+        if (signal.aborted) return;
+        if ([401, 403, 404].includes(response.status)) return fail('Chat export is unavailable. Check Activity.');
+        if (response.ok) {
+          const body = await response.json();
+          if (signal.aborted) return;
+          if (body.status === 'COMPLETED') return complete(body.download);
+          if (body.status === 'CANCELLED') return cancelled();
+          if (body.status === 'FAILED') return fail(body.error?.code || 'Chat export failed.');
+          cb.onProgress(body);
+        }
+      } catch { /* Retry transient transport failures while subscribed. */ }
+      if (!signal.aborted) fallback = window.setTimeout(poll, 2000);
+    };
+
+    es.addEventListener('cancelled', cancelled);
     es.addEventListener('progress', (e: MessageEvent) => {
+      if (signal.aborted) return;
       try { cb.onProgress(JSON.parse(e.data)); } catch { /* ignore */ }
     });
     es.addEventListener('complete', (e: MessageEvent) => {
-      try { cb.onComplete(JSON.parse(e.data)); } catch { cb.onComplete({ url: '', sizeBytes: 0, sha256: '' }); }
-      es.close();
+      if (signal.aborted) return;
+      let file;
+      try { file = JSON.parse(e.data); }
+      catch { return fail('Invalid chat export response. Check Activity.'); }
+      complete(file);
     });
-    es.addEventListener('error', async () => {
+    es.addEventListener('error', (event) => {
+      if (signal.aborted || fallback !== undefined) return;
+      // A named SSE error carries the worker failure. A network error has
+      // no payload and should switch to sequential JSON polling.
+      if ('data' in event && typeof event.data === 'string') {
+        let code;
+        try { code = JSON.parse(event.data)?.code; } catch { /* generic failure */ }
+        return fail(typeof code === 'string' ? code : 'Chat export failed.');
+      }
       es.close();
-      fallback = window.setInterval(async () => {
-        const r = await fetch(url, { headers: getAuthHeaders() });
-        if (!r.ok) return;
-        const body = await r.json();
-        if (body.status === 'COMPLETED') {
-          cb.onComplete(body.download);
-          if (fallback) { window.clearInterval(fallback); fallback = null; }
-        } else if (body.status === 'FAILED' || body.status === 'CANCELLED') {
-          if (body.status === 'CANCELLED' && cb.onCancelled) cb.onCancelled();
-          else cb.onError(body.error ?? { code: body.status });
-          if (fallback) { window.clearInterval(fallback); fallback = null; }
-        } else {
-          cb.onProgress(body);
-        }
-      }, 2000);
+      fallback = window.setTimeout(poll, 2000);
     });
-
-    return () => {
-      es.close();
-      if (fallback) { window.clearInterval(fallback); fallback = null; }
-    };
+    return stop;
   },
 };

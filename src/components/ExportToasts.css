@@ -239,3 +239,14 @@
   :root:not([data-theme='light']) .export-toast__close:focus-visible { outline-color: #ED8FA0; }
   :root:not([data-theme='light']) .export-toasts__cancel-all:focus-visible { outline-color: #ED8FA0; }
 }
+
+.export-toast__retry {
+  margin-top: 6px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #a41038;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}

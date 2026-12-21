@@ -7,7 +7,6 @@ import { exportJobs } from '../services/exportJobs';
 import type { ContentTab } from '../services/snapshot';
 import { SnapshotService } from '../services/snapshot';
 import { chatExportSelection } from '../utils/chatSelection';
-import { unavailableAttachmentCount } from '../utils/unavailableAttachments';
 import {
   EXPORT_FORMATS,
   DEFAULT_FORMAT,
@@ -368,28 +367,11 @@ export function DownloadModal({
         });
         // Background it: the SSE subscription runs independently of the modal,
         // so close the modal and drive the bottom-right toast from its
-        // callbacks (they download the SAS artifact + mark the job done).
+        // callbacks. The store verifies the artifact before handing it to the browser.
         const unsub = RecoveryService.subscribeChatExportStatus(jobId, {
           onProgress: () => { /* toast shows elapsed time, not percent */ },
           onCancelled: () => exportJobs.markCancelled(jobId),
-          onComplete: (c) => {
-            if (!exportJobs.canDownload(jobId)) return;
-            // SAS URL already carries auth in the query string — don't send any
-            // headers (they'd force a CORS preflight the blob account doesn't
-            // allow). Use an anchor-tag click so the browser streams the ZIP
-            // directly from blob with no XHR / CORS involvement.
-            try {
-              const a = document.createElement('a');
-              a.href = c.url;
-              a.download = `teams-chat-${jobId.slice(0, 8)}.zip`;
-              a.rel = 'noopener';
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-            } finally {
-              exportJobs.markReady(jobId, unavailableAttachmentCount(c));
-            }
-          },
+          onComplete: (c) => { void exportJobs.downloadChat(jobId, c); },
           onError: (e) => exportJobs.markFailed(jobId, e?.code ?? 'Export failed'),
         });
         exportJobs.track(jobId, 'Chat export', {

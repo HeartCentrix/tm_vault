@@ -197,3 +197,56 @@ describe('export cancellation', () => {
     expect(job?.error).toContain('Activity');
   });
 });
+
+describe('failed downloads', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.resetModules(); });
+
+  it.each([401, 403])('stops polling on HTTP %i', async status => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status }));
+    vi.stubGlobal('fetch', fetcher);
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.start('denied', 'Zip', 'x.zip', 1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(exportJobs.getSnapshot().find(j => j.id === 'denied')?.status).toBe('failed');
+  });
+
+  it.each([200, 403, 422, 503])('rejects non-attachment HTTP %i and retries only recoverable downloads', async status => {
+    vi.useFakeTimers();
+    const click = vi.fn();
+    vi.stubGlobal('document', { createElement: () => ({ click }), body: { appendChild() {}, removeChild() {} } });
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ status: 'PARTIAL', outcome: { summary: 'one missing' } }))
+      .mockResolvedValueOnce(new Response('private details', { status }))
+      .mockResolvedValueOnce(new Response(null, { headers: { 'Content-Disposition': 'attachment; filename="out.zip"' } }));
+    vi.stubGlobal('fetch', fetcher);
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.start('failed', 'Export', 'x.zip', 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(click).not.toHaveBeenCalled();
+    const row = () => exportJobs.getSnapshot().find(j => j.id === 'failed');
+    expect(row()?.status).toBe('failed');
+    expect(row()?.error).not.toContain('private');
+    expect(!!row()?.retryable).toBe(status === 503);
+    await Promise.all([exportJobs.retryDownload('failed'), exportJobs.retryDownload('failed')]);
+    if (status === 503) {
+      expect(fetcher.mock.calls[2][0]).toMatch(/download\?probe=true$/);
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(row()).toMatchObject({ status: 'ready', partial: true, reason: 'one missing' });
+    } else expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not claim chat success when the browser handoff throws', async () => {
+    const removeChild = vi.fn();
+    vi.stubGlobal('document', { createElement: () => ({ click() { throw Error('blocked'); } }),
+      body: { appendChild() {}, removeChild } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, {
+      headers: { 'Content-Disposition': 'attachment; filename="chat.zip"' },
+    })));
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.track('chat', 'Chat');
+    await exportJobs.downloadChat('chat', { unavailableAttachmentCount: 2 });
+    expect(removeChild).toHaveBeenCalled();
+    expect(exportJobs.getSnapshot().find(j => j.id === 'chat')).toMatchObject({ status: 'failed', retryable: true });
+  });
+});

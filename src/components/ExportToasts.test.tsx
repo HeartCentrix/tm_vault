@@ -49,3 +49,9 @@ it('distinguishes pending cancellation from an actionable retry', () => {
   expect(retry).toContain('Try again');
   expect(retry).not.toContain('disabled');
 });
+
+it('offers retry only for recoverable file transfers', () => {
+  const failed: ExportJob = { ...job, status: 'failed', error: 'Storage unavailable' };
+  expect(renderToStaticMarkup(<ToastCard job={failed} now={0} />)).not.toContain('Retry download');
+  expect(renderToStaticMarkup(<ToastCard job={{ ...failed, retryable: true }} now={0} />)).toContain('Retry download');
+});
