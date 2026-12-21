@@ -60,12 +60,17 @@ export interface RestoreJobStatus {
   jobId: string;
   status: string;
   progress: number;
-  result?: {
-    restored_count?: number;
-    failed_count?: number;
-    exported_count?: number;
-    download_url?: string;
-  };
+  exportExpired?: boolean;
+  exportExpiresAt?: string;
+  outcome: {
+    restoredCount?: number;
+    failedCount?: number;
+    skippedCount?: number;
+    exportedCount?: number;
+    manualActions?: string[];
+    summary: string | null;
+    diagnostic?: { code: string; message: string; nextStep: string };
+  } | null;
 }
 
 export interface RestoreJobHistory {
