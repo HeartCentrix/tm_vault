@@ -270,3 +270,23 @@ describe('export expiry', () => {
     expect(fetcher).toHaveBeenCalledTimes(known ? 1 : 2);
   });
 });
+
+describe('failed export preparation', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([true, false])('reports the job reference and ignores raw errors (structured %s)', async structured => {
+    const id = structured ? 'prepared1' : 'legacy1';
+    const diagnostic = structured ? { code: 'ACCESS_DENIED', message: 'Access denied', nextStep: 'Check permissions.' } : undefined;
+    const fetcher = vi.fn().mockResolvedValue(Response.json({
+      status: 'FAILED', outcome: { diagnostic, summary: 'private' }, errorMessage: 'private',
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    const { exportJobs } = await import('./exportJobs');
+    exportJobs.start(id, 'Mail export', 'x.zip', 1);
+    const row = () => exportJobs.getSnapshot().find(j => j.id === id);
+    await vi.waitFor(() => expect(row()?.status).toBe('failed'));
+    expect(row()?.error).toBe((structured ? 'Access denied. Check permissions.' : 'Export failed. Check Activity for details.') + ' Job ' + id);
+    expect(row()?.retryable).toBe(false);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+});

@@ -11,6 +11,7 @@
 // Caveat: closing the browser TAB stops the JS, so the auto-download can't fire
 // then. Activity still reports the server outcome and the download deadline.
 import { API } from '../config/api';
+import { exportFailure } from './exportFailure';
 import { unavailableAttachmentCount } from '../utils/unavailableAttachments';
 
 export type ExportJobStatus = 'running' | 'ready' | 'failed';
@@ -192,7 +193,7 @@ async function poll(jobId: string, fallbackName: string, intervalMs: number) {
     }
     if (job.status === 'FAILED' || job.status === 'CANCELLED') {
       if (job.status === 'CANCELLED') remove(jobId);
-      else set(jobId, { status: 'failed', error: 'Export failed. Please try again.' });
+      else set(jobId, { status: 'failed', error: exportFailure(job.outcome?.diagnostic, jobId), retryable: false });
       return;
     }
   }

@@ -40,7 +40,7 @@ it('uses the chat worker error event without starting another status loop', asyn
   source.dispatchEvent(new MessageEvent('error', { data: '{"code":"EXPORT_FAILED"}' }));
   await vi.advanceTimersByTimeAsync(4000);
   expect(fetcher).not.toHaveBeenCalled();
-  expect(onError).toHaveBeenCalledWith({ code: 'EXPORT_FAILED' });
+  expect(onError).toHaveBeenCalledWith({ code: 'Export failed. Check Activity for details. Job chat' });
 });
 
 it.each(['fallback', 'event'])('reports chat expiry through %s', async transport => {
@@ -54,4 +54,17 @@ it.each(['fallback', 'event'])('reports chat expiry through %s', async transport
   }
   expect(onComplete).not.toHaveBeenCalled();
   expect(onError).toHaveBeenCalledWith({ code: expect.stringMatching(/expired.*new export/i) });
+});
+
+it.each(['fallback', 'event'])('shows safe chat diagnostics through %s', async transport => {
+  const { source, onError } = subscribe();
+  const error = { code: 'INTEGRITY', message: 'Integrity check failed', nextStep: 'Verify the snapshot.' };
+  if (transport === 'fallback') {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 'FAILED', error })));
+    source.dispatchEvent(new Event('error'));
+    await vi.advanceTimersByTimeAsync(2100);
+  } else {
+    source.dispatchEvent(new MessageEvent('error', { data: JSON.stringify(error) }));
+  }
+  expect(onError).toHaveBeenCalledWith({ code: 'Integrity check failed. Verify the snapshot. Job chat' });
 });

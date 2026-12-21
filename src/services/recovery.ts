@@ -2,6 +2,7 @@
  * Recovery Service - Browse and recover items from backups
  */
 import { API } from '../config/api';
+import { exportFailure } from './exportFailure';
 import { chatScopeError } from './chatErrors';
 
 export interface RecoveryItem {
@@ -318,7 +319,7 @@ export const RecoveryService = {
           if (body.exportExpired) return fail('EXPORT_EXPIRED');
           if (body.status === 'COMPLETED') return complete(body.download);
           if (body.status === 'CANCELLED') return cancelled();
-          if (body.status === 'FAILED') return fail(body.error?.code || 'Chat export failed.');
+          if (body.status === 'FAILED') return fail(exportFailure(body.error, jobId));
           cb.onProgress(body);
         }
       } catch { /* Retry transient transport failures while subscribed. */ }
@@ -342,9 +343,9 @@ export const RecoveryService = {
       // A named SSE error carries the worker failure. A network error has
       // no payload and should switch to sequential JSON polling.
       if ('data' in event && typeof event.data === 'string') {
-        let code;
-        try { code = JSON.parse(event.data)?.code; } catch { /* generic failure */ }
-        return fail(typeof code === 'string' ? code : 'Chat export failed.');
+        let failure: unknown;
+        try { failure = JSON.parse(event.data); } catch { /* generic failure */ }
+        return fail(exportFailure(failure, jobId));
       }
       es.close();
       fallback = window.setTimeout(poll, 2000);
