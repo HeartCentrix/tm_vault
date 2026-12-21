@@ -1,3 +1,4 @@
+import RestoreHistory from '../components/RestoreHistory';
 import { LoadingState } from '../components/PageControls';
 import React, { useState, useRef, useCallback, useEffectEvent, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
@@ -2632,6 +2633,7 @@ export default function Recovery() {
         <div className="resource-list-panel">
           <div className="resource-list-header">
             <h3>Backed up resources</h3>
+            {tenantId && <RestoreHistory key={tenantId} tenantId={tenantId} />}
             <div className="resource-search-row">
             <input
               type="text"

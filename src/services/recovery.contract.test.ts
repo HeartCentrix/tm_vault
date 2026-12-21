@@ -40,7 +40,7 @@ it('returns the job service partial outcome and pages history using the requeste
   await RestoreService.getRestoreHistory(2, 10);
   expect(fetch.mock.calls).toEqual([
     [API.BASE_URL + routes.status.slice(4).replace('{job_id}', id)],
-    [API.BASE_URL + routes.history.slice(4) + '?page=2&size=10'],
+    [API.BASE_URL + routes.history.slice(4) + '?page=2&size=10', { signal: undefined }],
   ]);
 });
 
@@ -53,4 +53,9 @@ it('builds export, chat and cancellation links from the same route contract', as
     [routes.chatStatus, API.EXPORT.CHAT.STATUS(job)], [routes.cancelChat, API.EXPORT.CHAT.CANCEL(job)],
     [routes.cancel, API.JOBS.CANCEL(job)],
   ]) expect(url).toBe(API.BASE_URL + route.split(' ')[1]);
+});
+
+it('refuses history from older services that ignore tenant scope', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ content: [] })));
+  await expect(RestoreService.getRestoreHistory(1, 10, 'tenant')).rejects.toThrow('Tenant-scoped');
 });

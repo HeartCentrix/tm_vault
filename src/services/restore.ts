@@ -82,7 +82,7 @@ export interface RestoreHistoryEntry {
   restoreType?: string;
 }
 
-export type RestoreJobHistory = ContentPage<RestoreHistoryEntry>;
+export type RestoreJobHistory = ContentPage<RestoreHistoryEntry> & { tenantId?: string | null };
 
 const JSON_HEADERS: Record<string, string> = { 'Content-Type': 'application/json' };
 
@@ -143,10 +143,18 @@ export const RestoreService = {
     return res.json();
   },
 
-  async getRestoreHistory(page = 1, size = 20): Promise<RestoreJobHistory> {
-    const res = await fetch(`${API.RESTORE.HISTORY}?page=${page}&size=${size}`);
+  async getRestoreHistory(page = 1, size = 20, tenantId?: string, signal?: AbortSignal): Promise<RestoreJobHistory> {
+    const query = new URLSearchParams({ page: String(page), size: String(size) });
+    if (tenantId) query.set('tenantId', tenantId);
+    const url = `${API.RESTORE.HISTORY}?${query}`;
+    const res = await fetch(url, { signal });
     if (!res.ok) throw await apiError(res, 'Failed to fetch restore history');
-    return res.json();
+    const data: RestoreJobHistory = await res.json();
+    // Older job services ignore tenantId and return global rows.
+    if (tenantId && data.tenantId !== tenantId.toLowerCase()) {
+      throw new Error('Tenant-scoped restore history is unavailable.');
+    }
+    return data;
   },
 
   async triggerExport(request: RestoreRequest): Promise<RestoreResponse> {

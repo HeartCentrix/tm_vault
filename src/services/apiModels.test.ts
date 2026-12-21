@@ -9,7 +9,7 @@ it('keeps shared item fields and workload-specific recovery fields', () => {
   expectTypeOf<RecoveryItem>().toExtend<SnapshotItemDetail>();
   expectTypeOf<RecoveryItemListResponse['content'][number]['subject']>().toEqualTypeOf<string | undefined>();
   expectTypeOf<SnapshotItemListResponse>().toEqualTypeOf<ContentPage<SnapshotItemDetail>>();
-  expectTypeOf<RestoreJobHistory>().toEqualTypeOf<ContentPage<RestoreHistoryEntry>>();
+  expectTypeOf<RestoreJobHistory>().toExtend<ContentPage<RestoreHistoryEntry>>();
 });
 
 it('keeps token pagination distinct from snapshot totals', () => {
