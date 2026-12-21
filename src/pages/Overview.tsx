@@ -11,7 +11,8 @@ import {
   YAxis,
 } from 'recharts';
 import './Overview.css';
-import { BackupSizeFreshness, sizeHeadline, sizeNeedsRefresh, type ProtectedSizeStats } from '../components/BackupSizeFreshness';
+import { BackupSizeFreshness } from '../components/BackupSizeFreshness';
+import { sizeHeadline, sizeNeedsRefresh, type ProtectedSizeStats } from '../services/backupSize';
 import { API } from '../config/api';
 import { formatNumber } from '../utils/display';
 import { getActivities, type ActivityItem as ActivityRow } from '../services/activity';

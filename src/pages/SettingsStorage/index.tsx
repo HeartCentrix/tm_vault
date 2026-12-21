@@ -15,7 +15,8 @@ import {
 } from '../../services/adminStorage';
 import { API } from '../../config/api';
 import './SettingsStorage.css';
-import { BackupSizeFreshness, sizeHeadline, sizeNeedsRefresh, sizeProjectionAllowed, type ProtectedSizeStats } from '../../components/BackupSizeFreshness';
+import { BackupSizeFreshness } from '../../components/BackupSizeFreshness';
+import { sizeHeadline, sizeNeedsRefresh, sizeProjectionAllowed, type ProtectedSizeStats } from '../../services/backupSize';
 
 export default function SettingsStoragePage() {
   const [status, setStatus] = useState<ToggleStatus | null>(null);
