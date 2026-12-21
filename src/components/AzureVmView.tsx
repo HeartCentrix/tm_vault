@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { useSearchParams } from 'react-router-dom';
 import { SnapshotService } from '../services/snapshot';
 import { parseAsUtc, fmtLocal } from '../utils/datetime';
+import { auditVmDownload } from '../services/azureDownload';
 import { API } from '../config/api';
 import type { SnapshotItem as SnapshotVersion } from '../services/snapshot';
 import './AzureVmView.css';
@@ -13,6 +14,18 @@ export interface AzureVmViewHandle {
   download: () => Promise<void>;
   canDownload: () => boolean;
 }
+
+// If ARM is unavailable, keep the existing metadata fallback and
+// distinguish it from a successful live download in Activity.
+const downloadJson = (id: string, metadata: unknown, filename: string) =>
+  auditVmDownload(id, async () => {
+    const res = await fetch(`${API.BASE_URL}/snapshot-items/${id}/azure-vm-detail`);
+    if (!res.ok && !metadata) throw new Error('VM details are unavailable.');
+    const payload = res.ok ? await res.json() : metadata;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    _triggerBlobDownload(blob, filename, null);
+    return res.ok ? 'SUCCESS' : 'PARTIAL';
+  });
 
 /** Kick off a browser download from a Blob response, using the
  *  Content-Disposition filename the server sent. */
@@ -27,9 +40,10 @@ function _triggerBlobDownload(blob: Blob, fallbackName: string, cd: string | nul
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  try { a.click(); } finally {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 }
 
 // ── Module-level cache for snapshot-item listings ──────────────────
@@ -878,10 +892,7 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
         // Pull the live ARM snapshot so the JSON matches what the
         // Virtual machine tab is rendering (same endpoint the pane
         // uses for its fields).
-        const res = await fetch(`${API.BASE_URL}/snapshot-items/${configItem.id}/azure-vm-detail`);
-        const payload = res.ok ? await res.json() : (configItem.metadata || {});
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-        _triggerBlobDownload(blob, `${configItem.name || 'vm'}-config.json`, null);
+        await downloadJson(configItem.id, configItem.metadata, `${configItem.name || 'vm'}-config.json`);
         return;
       }
       if (activeTab === 'volumes') {
@@ -916,10 +927,7 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
       const checkedIds = activeList.filter(i => selectedItems.has(i.id));
       const first = checkedIds[0] || activeList[0];
       if (!first) return;
-      const res = await fetch(`${API.BASE_URL}/snapshot-items/${first.id}/azure-vm-detail`);
-      const payload = res.ok ? await res.json() : (first.metadata || {});
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      _triggerBlobDownload(blob, `${first.name || activeTab}.json`, null);
+      await downloadJson(first.id, first.metadata, `${first.name || activeTab}.json`);
     },
   }), [activeTab, configItem, activeList, selectedItems]);
 

@@ -259,7 +259,7 @@ export function ActivityRow({
         <td className="object-cell">{item.object}</td>
         <td>
           <span className="status-cell">
-            {renderStatusIcon(displayStatus, item.id, item.jobIds)}
+            {renderStatusIcon(displayStatus, item.operation === 'DOWNLOAD' ? undefined : item.id, item.jobIds)}
             {/* Retry re-runs ONLY the resources that did not complete.
                 Hidden on a clean run and while the run is still going —
                 see shouldShowRetry. It does not mutate this row: the

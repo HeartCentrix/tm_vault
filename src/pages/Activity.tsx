@@ -21,6 +21,7 @@ const ACTIVITY_OPERATIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'BACKUP', label: 'Backup' },
   { value: 'RESTORE', label: 'Restore' },
   { value: 'EXPORT', label: 'Export' },
+  { value: 'DOWNLOAD', label: 'Download' },
   { value: 'DISCOVERY', label: 'Discovery' },
 ];
 
@@ -821,6 +822,8 @@ export default function Activity() {
               <option value="BACKUP_COMPLETED">Backup Completed</option>
               <option value="BACKUP_FAILED">Backup Failed</option>
               <option value="RESTORE_COMPLETED">Restore Completed</option>
+              <option value="AZURE_DB_DOWNLOAD">Azure database download</option>
+              <option value="AZURE_VM_DOWNLOAD">Azure VM download</option>
               <option value="SLA_UPDATED">SLA Updated</option>
               <option value="LOGIN_SUCCESS">Login Success</option>
               <option value="LOGIN_FAILED">Login Failed</option>

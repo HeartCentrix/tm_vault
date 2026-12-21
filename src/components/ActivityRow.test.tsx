@@ -118,3 +118,14 @@ it('shows export expiry separately from the original outcome', () => {
   expect(render({ ...row, exportExpired: false })).toContain('Download expires');
   expect(render(item)).not.toContain('expires');
 });
+
+it('keeps audit-based download IDs out of job cancellation controls', () => {
+  const row: ActivityItem = { ...item, operation: 'DOWNLOAD', status: 'In Progress' };
+  const html = renderToStaticMarkup(
+    <table><tbody><ActivityRow item={row} displayedProgressPct={null} formatDate={value => value}
+      renderStatusIcon={(status, jobId) => <span>{jobId ? 'Cancel job' : status}</span>}
+    /></tbody></table>,
+  );
+  expect(html).toContain('In Progress');
+  expect(html).not.toContain('Cancel job');
+});
