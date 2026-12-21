@@ -158,3 +158,8 @@ it('retains durable partial evidence when copy and provider processing both fail
   expect(html).toContain('Some backup content could not be captured');
   expect(html).toContain('Mail folder incomplete');
 });
+
+it('shows the manual backup initiator separately from the protected mailbox', () => {
+  expect(render({ ...item, actorEmail: 'admin@example.invalid' })).toContain('Requested by admin@example.invalid');
+  expect(render(item)).not.toContain('Requested by');
+});

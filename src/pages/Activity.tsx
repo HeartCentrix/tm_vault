@@ -1,3 +1,4 @@
+import { AuditActor } from '../components/AuditActor';
 import { retentionActions } from '../services/retentionActions';
 import { RetentionAudit } from '../components/RetentionAudit';
 import { exportActions, recoveryActions } from '../services/recoveryActions';
@@ -687,8 +688,7 @@ export default function Activity() {
         <tr key={audit.id} onClick={() => handleAuditClick(audit)} className="clickable-row">
           <td>{formatDate(audit.date)}</td>
           <td className="actor-cell">
-            <span className="actor-type">{audit.actor}</span>
-            {audit.actor_email && <span className="actor-email">{audit.actor_email}</span>}
+            <AuditActor event={audit} />
           </td>
           <td>
             <span className="operation-badge">{label ?? audit.operation}</span>
@@ -726,8 +726,7 @@ export default function Activity() {
           <span className="risk-score-text">{signal.risk_score}/100</span>
         </td>
         <td className="actor-cell">
-          <span className="actor-type">{signal.actor}</span>
-          {signal.actor_email && <span className="actor-email">{signal.actor_email}</span>}
+          <AuditActor event={signal} />
         </td>
         <td><span className="operation-badge">{signal.operation}</span></td>
         <td className="object-cell">{signal.object}</td>
@@ -842,6 +841,8 @@ export default function Activity() {
               <option value="USER">User</option>
               <option value="SYSTEM">System</option>
               <option value="WORKER">Worker</option>
+              <option value="APPLICATION">Application</option>
+              <option value="UNKNOWN">Unknown</option>
             </select>
             {retentionRunId && <button type="button" title={retentionRunId} onClick={() => {
               setRetentionRunId('');
@@ -1067,8 +1068,7 @@ export default function Activity() {
               <div className="compact-row">
                 <span className="compact-label">Actor:</span>
                 <span className="compact-value">
-                  {selectedAudit.actor}
-                  {selectedAudit.actor_email && ` ${selectedAudit.actor_email}`}
+                  <AuditActor event={selectedAudit} detailed />
                 </span>
               </div>
               <RetentionAudit event={selectedAudit} onRun={id => {

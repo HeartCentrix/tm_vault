@@ -47,6 +47,7 @@ export interface ActivityItem {
     queued: number;
   };
   warnings?: { partial?: number; failed?: number; skipped_no_license?: number; sample?: string } | null;
+  actorEmail?: string | null;
   batchSource?: 'manual_bulk' | 'manual_user' | 'scheduler';
   progressPct?: number;
   bytesDone?: number;

@@ -256,7 +256,10 @@ export function ActivityRow({
       <tr {...rowClickProps}>
         <td>{formatDate(item.start_time)}</td>
         <td><span className="operation-badge">{item.operation}</span></td>
-        <td className="object-cell">{item.object}</td>
+        <td className="object-cell">
+          {item.object}
+          {item.actorEmail && <div className="actor-email">Requested by {item.actorEmail}</div>}
+        </td>
         <td>
           <span className="status-cell">
             {renderStatusIcon(displayStatus, item.operation === 'DOWNLOAD' ? undefined : item.id, item.jobIds)}
