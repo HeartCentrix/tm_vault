@@ -7,7 +7,7 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: [
     'accessibility', 'activity-polling', 'callbacks', 'chat-presentation',
-    'dashboard-size', 'notifications', 'protection-assignments', 'recovery-row',
+    'dashboard-size', 'download', 'notifications', 'protection-assignments', 'recovery-row',
     'responsive', 'secret-deletion', 'theme',
   ].map(name => `**/${name}.spec.ts`),
   workers: 2,

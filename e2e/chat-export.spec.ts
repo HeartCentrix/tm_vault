@@ -1,3 +1,4 @@
+import { captureDownload } from './captureDownload';
 import { baseURL } from './origin';
 import { test, expect } from '@playwright/test';
 
@@ -11,9 +12,6 @@ test('single-thread chat export HTML', async ({ page }) => {
   await page.locator('.folder-item.has-check:has-text("Akshat Verma | Amit Mishra") input.folder-check').check();
   await page.click('button:has-text("Download")');
   await page.click('label:has-text("Export as HTML") input');
-  await page.click('button.btn-download');
-
-  const dl = await page.waitForEvent('download', { timeout: 120_000 });
-  const p = await dl.path();
-  expect(p).toBeTruthy();
+  const dl = await captureDownload(page, () => page.click('button.btn-download'));
+  expect(dl.suggestedFilename()).toMatch(/\.zip$/i);
 });
