@@ -68,9 +68,13 @@ test('failed Activity poll releases ownership for the next refresh', async ({ pa
   await page.clock.fastForward(9000);
   await expect.poll(() => state.calls).toBe(before + 1);
   await state.held[0].fulfill({ status: 503, body: 'unavailable' });
+  const warning = page.getByText('Refresh failed. Showing previous results while retrying.');
+  await expect(warning).toBeVisible();
+  await expect(page.getByText('Mailbox', { exact: true })).toBeVisible();
   state.hold = false;
   await page.clock.fastForward(9000);
   await expect.poll(() => state.calls).toBe(before + 2);
+  await expect(warning).toHaveCount(0);
 });
 
 test('Overview visibility refresh and timer share Activity request ownership', async ({ page }) => {
@@ -155,4 +159,38 @@ test('Risk filters never offer an unrelated Audit CSV', async ({ page }) => {
   await expect(page.locator('.download-btn')).toHaveCount(0);
   await page.getByRole('button', { name: 'Audit', exact: true }).click();
   await expect(page.locator('.download-btn')).toBeVisible();
+});
+
+test('Activity refresh retries a failed filter without showing stale results', async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto('/activity');
+  await expect(page.getByText('Mailbox', { exact: true })).toBeVisible();
+  await page.route('**/activity?*', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.getByLabel('Start date').fill('2026-02-01');
+  await expect(page.getByText('Could not load activity. Use Refresh to retry.')).toBeVisible();
+  await expect(page.getByText('Mailbox', { exact: true })).toHaveCount(0);
+  state.payload = activity('Updated mailbox');
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByText('Updated mailbox', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Start date')).toHaveValue('2026-02-01');
+});
+
+test('Activity refresh discards a late Risk result after a filter change', async ({ page }) => {
+  await fixture(page);
+  let held: Route | undefined;
+  const response = (name: string) => ({ total: 1, items: [{ id: name, resource_name: name,
+    occurred_at: '2026-01-01T12:00:00Z', action: 'TEST', risk_level: 'HIGH', risk_score: 75 }] });
+  await page.route('**/risk-signals?*', route => {
+    if (!new URL(route.request().url()).searchParams.has('risk_level')) { held = route; return; }
+    return route.fulfill({ json: response('New signal') });
+  });
+  await page.goto('/activity');
+  await page.getByRole('button', { name: 'Risk', exact: true }).click();
+  await expect.poll(() => !!held).toBe(true);
+  const done = page.waitForEvent('requestfailed', { predicate: r => r === held?.request(), timeout: 5000 });
+  await page.locator('.inline-filters select').selectOption('HIGH');
+  await done;
+  await held!.fulfill({ json: response('Old signal') });
+  await expect(page.getByText('New signal', { exact: true })).toBeVisible();
+  await expect(page.getByText('Old signal', { exact: true })).toHaveCount(0);
 });

@@ -104,7 +104,7 @@ function mapAuditEvent(event: any): AuditItem {
   };
 }
 
-export async function getAudits(params?: AuditListParams): Promise<AuditListResponse> {
+export async function getAudits(params?: AuditListParams, signal?: AbortSignal): Promise<AuditListResponse> {
   let url = API.AUDIT.LIST;
   const queryParams = new URLSearchParams();
 
@@ -120,7 +120,7 @@ export async function getAudits(params?: AuditListParams): Promise<AuditListResp
   const queryString = queryParams.toString();
   if (queryString) url += `?${queryString}`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`Failed to fetch audits: ${res.statusText}`);
   const data = await res.json();
 
@@ -140,7 +140,7 @@ export async function getAuditDetails(id: string): Promise<AuditDetailsResponse>
   return mapAuditEvent(event);
 }
 
-export async function getRiskSignals(params?: RiskSignalParams): Promise<RiskSignalResponse> {
+export async function getRiskSignals(params?: RiskSignalParams, signal?: AbortSignal): Promise<RiskSignalResponse> {
   let url = `${API.AUDIT.LIST.replace('/events', '')}/risk-signals`;
   const queryParams = new URLSearchParams();
 
@@ -156,7 +156,7 @@ export async function getRiskSignals(params?: RiskSignalParams): Promise<RiskSig
   const queryString = queryParams.toString();
   if (queryString) url += `?${queryString}`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`Failed to fetch risk signals: ${res.statusText}`);
   const data = await res.json();
 

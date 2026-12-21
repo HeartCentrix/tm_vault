@@ -95,15 +95,10 @@ export default function Activity() {
   const [taskHasMore, setTaskHasMore] = useState(false);
 
   // ── Request coordination (BUG-004 / BUG-005) ─────────────────────────
-  // The 8s silent poll used to be built from the closure it was created in,
-  // so the tick fired immediately after a filter change went out WITHOUT the
-  // new params and repainted the grid with unfiltered rows. Filters live in
-  // a ref so the poll always reads current state, and every request carries
-  // a generation number so a slow earlier response can never land last.
-  const filtersRef = useRef({ startDate: '', endDate: '', taskOperation: '', taskStatus: '', taskPage: 1 });
-  useEffect(() => {
-    filtersRef.current = { startDate, endDate, taskOperation, taskStatus, taskPage };
-  }, [startDate, endDate, taskOperation, taskStatus, taskPage]);
+  // An action can finish after the operator changes filters. Refresh the current view.
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const refresh = () => setRefreshVersion(version => version + 1);
+  const [refreshError, setRefreshError] = useState<'load' | 'poll' | null>(null);
   const reqGenRef = useRef(0);
   const inFlightRef = useRef<AbortController | null>(null);
 
@@ -187,69 +182,9 @@ export default function Activity() {
   // vars, and keep the lookups intact for any future per-tenant toggle.
   void routeTenantId; void routeServiceType; void selectedSourceTenantId; void selectedSourceType;
 
-  useEffect(() => {
-    fetchData();
-  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, retentionRunId, riskLevel, taskPage, auditPage, riskPage, riskSort, riskOrder]);
-
-  // Silent polling — every 8s while the current list contains any
-  // in-flight backup/restore (In Progress). Auto-stops the moment every
-  // row settles on a terminal state, so the browser isn't hammering the
-  // endpoint 24/7. Keyed to `activities` so it re-arms whenever the
-  // list changes. The tick uses a direct fetch with `_silent=1` so the
-  // gateway's uvicorn access-log filter suppresses the noise.
-  useEffect(() => {
-    if (viewType !== 'tasks') return;
-    const anyLive = activities.some(a => copyWorkProgress(a).status === 'In Progress');
-    if (!anyLive) return;
-    let pollController: AbortController | null = null;
-    const t = setInterval(async () => {
-      if (inFlightRef.current) return;
-      const ctl = new AbortController();
-      pollController = ctl;
-      inFlightRef.current = ctl;
-      // Read filters from the ref, never from this closure — the effect is
-      // keyed on `activities`, so its closure is stale the instant a filter
-      // changes (BUG-004: start_date was dropped from the very next tick).
-      const f = filtersRef.current;
-      const gen = ++reqGenRef.current;
-      try {
-        const params = new URLSearchParams({
-          page: String(f.taskPage), size: String(pageSize), _silent: '1',
-        });
-        if (f.startDate) params.set('start_date', f.startDate);
-        if (f.endDate) params.set('end_date', f.endDate);
-        if (f.taskOperation) params.set('operation', f.taskOperation);
-        if (f.taskStatus) params.set('status', f.taskStatus);
-        const res = await fetch(`${API.ACTIVITY.LIST}?${params}`, { signal: ctl.signal });
-        if (!res.ok) return;
-        const data = await res.json();
-        // Someone (a filter change, a page change, another poll) issued a
-        // newer request while this one was in flight — drop it. Correct
-        // params alone don't fix the race; a slow early response can still
-        // land last and repaint the grid with results nobody asked for.
-        if (gen !== reqGenRef.current) return;
-        setActivities(data.items || []);
-        if (typeof data.total === 'number') setTaskTotal(data.total);
-        setTaskHasMore(Boolean(data.has_more));
-        setTaskNotice(activityNotice(data));
-      } catch { /* ignore transient errors */ }
-      finally {
-        if (inFlightRef.current === ctl) inFlightRef.current = null;
-        if (pollController === ctl) pollController = null;
-      }
-    }, 8000);
-    return () => {
-      clearInterval(t);
-      pollController?.abort();
-      if (inFlightRef.current === pollController) inFlightRef.current = null;
-    };
-    // No exhaustive-deps suppression needed any more: the filters this
-    // callback used to close over now come from filtersRef, so [activities,
-    // viewType] really is the complete dependency list. The suppression was
-    // hiding the stale closure, not tolerating it.
-  }, [activities, viewType]);
-
-  const fetchData = useCallback(async () => {
+  // Polling and foreground loads use the same filters, mapping and request ownership.
+  const fetchData = useCallback(async (silent = false) => {
+    if (silent && inFlightRef.current) return;
     // An inverted range can only ever return nothing, and "No activities
     // found" reads as "there was no backup activity" — a dangerous
     // misreading in an audit tool. Don't issue the request at all (BUG-006).
@@ -261,6 +196,7 @@ export default function Activity() {
       setTaskTotal(0); setAuditTotal(0); setRiskTotal(0);
       setTaskHasMore(false);
       setTaskNotice('');
+      setRefreshError(null);
       setLoading(false);
       return;
     }
@@ -269,11 +205,15 @@ export default function Activity() {
     const ctl = new AbortController();
     inFlightRef.current = ctl;
     const gen = ++reqGenRef.current;
-    setLoading(true);
-    setDownloadError('');
+    if (!silent) {
+      setLoading(true);
+      setDownloadError('');
+      setRefreshError(null);
+    }
     try {
       if (viewType === 'tasks') {
         const params: ActivityListParams = {
+          silent,
           tenantId: effectiveTenantId,
           serviceType: effectiveServiceType,
           startDate,
@@ -299,7 +239,7 @@ export default function Activity() {
           page: auditPage,
           size: pageSize,
         };
-        const response = await getAudits(params);
+        const response = await getAudits(params, ctl.signal);
         if (gen !== reqGenRef.current) return;
         setAudits(response.items);
         setAuditTotal(response.total);
@@ -314,14 +254,15 @@ export default function Activity() {
           sort: riskSort,
           order: riskOrder,
         };
-        const response = await getRiskSignals(params);
+        const response = await getRiskSignals(params, ctl.signal);
+        if (gen !== reqGenRef.current) return;
         setRiskSignals(response.items);
         setRiskTotal(response.total);
       }
-    } catch (error) {
-      // An abort is us superseding our own request, not a failure.
-      if ((error as { name?: string })?.name === 'AbortError') return;
-      console.error('Failed to fetch data:', error);
+      setRefreshError(null);
+    } catch {
+      if (gen !== reqGenRef.current || ctl.signal.aborted) return;
+      setRefreshError(silent ? 'poll' : 'load');
     } finally {
       if (inFlightRef.current === ctl) inFlightRef.current = null;
       if (gen === reqGenRef.current) setLoading(false);
@@ -330,7 +271,22 @@ export default function Activity() {
 
   // Drop any in-flight request when the page unmounts so its response can't
   // resolve into a dead component.
-  useEffect(() => () => { inFlightRef.current?.abort(); }, []);
+  useEffect(() => {
+    void fetchData();
+    return () => {
+      reqGenRef.current++;
+      inFlightRef.current?.abort();
+      inFlightRef.current = null;
+    };
+  }, [fetchData, refreshVersion]);
+
+  const liveTasks = viewType === 'tasks' && !dateRangeInvalid && refreshError !== 'load'
+    && activities.some(row => copyWorkProgress(row).status === 'In Progress');
+  useEffect(() => {
+    if (!liveTasks) return;
+    const timer = setInterval(() => { void fetchData(true); }, 8000);
+    return () => clearInterval(timer);
+  }, [liveTasks, fetchData]);
 
   const handleDownload = async () => {
     setDownloadError('');
@@ -437,6 +393,7 @@ export default function Activity() {
       try {
         const res = await fetch(API.JOBS.RETRY(jobId), { method: 'POST' });
         if (res.ok) {
+          refresh();
           setRetryNotice('Re-running 1 resource — it will appear as new activity.');
         } else {
           const body = await res.text();
@@ -464,6 +421,7 @@ export default function Activity() {
       const more = remaining > 0
         ? ` ${remaining} more still incomplete — click Retry again when these finish.`
         : '';
+      if (dispatched.length > 0) refresh();
       if (dispatched.length === 0 && failed.length === 0) {
         setRetryNotice('Nothing to retry — no incomplete resources in that run.');
       } else if (failed.length > 0) {
@@ -503,7 +461,7 @@ export default function Activity() {
       } else {
         setRetryNotice(null);
       }
-      await fetchData();
+      refresh();
     } finally {
       setCancellingJobs(prev => {
         const next = new Set(prev);
@@ -900,8 +858,11 @@ export default function Activity() {
           Reset
         </button>
 
+        <button type="button" className="reset-btn" disabled={loading || dateRangeInvalid}
+          onClick={refresh}>Refresh</button>
+
         {/* The Audit CSV endpoint does not support Risk filters. */}
-        {viewType !== 'risk' && <button className="download-btn" onClick={handleDownload} disabled={loading || downloading || dateRangeInvalid || totalItems === 0}>
+        {viewType !== 'risk' && <button className="download-btn" onClick={handleDownload} disabled={loading || downloading || refreshError === 'load' || dateRangeInvalid || totalItems === 0}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}>
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="7 10 12 15 17 10" />
@@ -937,10 +898,12 @@ export default function Activity() {
         </div>
       </div>
 
-      {viewType === 'tasks' && taskNotice && <p role="status">{taskNotice}</p>}
+      {refreshError === 'load' && <p role="alert">Could not load activity. Use Refresh to retry.</p>}
+      {refreshError === 'poll' && <p role="status">Refresh failed. Showing previous results while retrying.</p>}
+      {!refreshError && viewType === 'tasks' && taskNotice && <p role="status">{taskNotice}</p>}
       {downloadError && <p role="alert">{downloadError}</p>}
       {/* Pagination controls */}
-      {totalItems > 0 && renderPagination()}
+      {refreshError !== 'load' && totalItems > 0 && renderPagination()}
     </div>);
   }
 
@@ -1058,7 +1021,7 @@ export default function Activity() {
     <div className="activity-page">
       {renderActivityHeader()}
 
-      {renderActivityTables()}
+      {refreshError !== 'load' && renderActivityTables()}
 
       {/* ==================== AUDIT DETAIL MODAL ==================== */}
       {showModal && selectedAudit && (

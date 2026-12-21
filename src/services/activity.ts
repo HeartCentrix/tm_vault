@@ -118,6 +118,7 @@ export interface BatchChildren {
 }
 
 export interface ActivityListParams {
+  silent?: boolean;
   tenantId?: string;
   serviceType?: 'm365' | 'azure';
   startDate?: string;
@@ -152,6 +153,7 @@ export async function getActivities(
   let url = API.ACTIVITY.LIST;
   const queryParams = new URLSearchParams();
 
+  if (params?.silent) queryParams.set('_silent', '1');
   if (params?.tenantId) queryParams.append('tenantId', params.tenantId);
   if (params?.serviceType) queryParams.append('serviceType', params.serviceType);
   if (params?.startDate) queryParams.append('start_date', params.startDate);
