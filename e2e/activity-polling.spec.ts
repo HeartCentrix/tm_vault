@@ -194,3 +194,48 @@ test('Activity refresh discards a late Risk result after a filter change', async
   await expect(page.getByText('New signal', { exact: true })).toBeVisible();
   await expect(page.getByText('Old signal', { exact: true })).toHaveCount(0);
 });
+
+test('Overview separates stalled backups, scopes protection totals and sends the browser timezone', async ({ page }) => {
+  await fixture(page);
+  const zones = new Map<string, string | null>();
+  await page.route('**/dashboard/**', route => {
+    const url = new URL(route.request().url());
+    zones.set(url.pathname.split('/').at(-1)!, url.searchParams.get('tz'));
+    if (url.pathname.endsWith('/24hour')) return route.fulfill({ json: {
+      success: 1, warnings: 0, failures: 0, inProgress: 5, stalled: 2, stallThresholdSeconds: 86400,
+    } });
+    if (url.pathname.endsWith('/protection/status')) return route.fulfill({ json: {
+      users: { protectedCount: 999, total: 1000 }, virtualMachines: { protectedCount: 1, total: 200 },
+    } });
+    return route.fallback();
+  });
+  await page.goto(`/tenants/${tenant}/m365/overview`);
+  await expect(page.locator('.status-summary-title')).toHaveText('Stalled');
+  await expect(page.locator('.status-summary-row.running strong')).toHaveText('3');
+  await expect(page.locator('.status-summary-row.stalled strong')).toHaveText('2');
+  await expect(page.locator('.status-summary-row.stalled')).toHaveAttribute('title', /1,?440 minutes/);
+  await expect(page.locator('.protection-summary-value')).toHaveText('>99%');
+  await expect(page.locator('.protection-summary-value')).toHaveAttribute('title', /999 of 1,?000/);
+  const browserZone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  expect(zones.get('7day')).toBe(browserZone);
+  expect(zones.get('size')).toBe(browserZone);
+});
+
+test('Overview never reports an empty backup window as success or counts restores as backups', async ({ page }) => {
+  const state = await fixture(page);
+  state.payload = { ...activity(), items: [{ ...activity().items[0], operation: 'RESTORE' }] };
+  await page.route('**/status/24hour?*', route => route.fulfill({ json: { success: 0, warnings: 0, failures: 0 } }));
+  await page.goto(`/tenants/${tenant}/m365/overview`);
+  await expect(page.getByText('Mailbox', { exact: true })).toBeVisible();
+  await expect(page.locator('.status-summary-title')).toHaveText('No backups');
+  await expect(page.locator('.status-summary-row.running')).toHaveCount(0);
+  await expect(page.locator('.status-summary-btn')).toBeEnabled();
+});
+
+test('Overview keeps a fresh backup visible while the aggregate still says zero', async ({ page }) => {
+  await fixture(page);
+  await page.goto(`/tenants/${tenant}/m365/overview`);
+  await expect(page.getByText('Mailbox', { exact: true })).toBeVisible();
+  await expect(page.locator('.status-summary-title')).toHaveText('In progress');
+  await expect(page.locator('.status-summary-btn')).toBeDisabled();
+});
