@@ -3350,11 +3350,7 @@ html[data-theme="dark"],
   border-color: var(--tm-accent) !important;
 }
 
-/* ResourceGroupManager (rgm-*) and SlaWizard (wiz-*) are fixed-dark
-   components — their backgrounds are #11151b/#1c1f26 regardless of
-   the [data-theme] attribute. Don't theme their text colors; #9ca3af
-   on #11151b already passes AA at 7.2:1 and rewriting to --tm-body
-   would shift the warm/cool grey balance and reduce contrast. */
+/* SlaWizard uses a fixed dark palette in both themes. Keep its text colors local. */
 
 /* ─────────────────────────────────────────────────────────────────────
    Component-local ::placeholder rules hardcode #94a3b8 with higher

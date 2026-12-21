@@ -106,7 +106,6 @@ All files under `src/components/`:
 | `Header.tsx` | Top bar: datasource dropdown, search input, theme toggle (writes `tm-theme` to localStorage), user menu with sign-out |
 | `Layout.tsx` | Authenticated shell: `<Sidebar />` + `<Header />` + `<ServiceNav />` + `<Outlet />`; syncs `selectedSource` from URL and tracks navigation |
 | `RecoveryToolbar.tsx` | Shared toolbar between content-tabs and rows on Recovery: search box, version (snapshot) picker, Download + Recover buttons |
-| `ResourceGroupManager.tsx` | CRUD UI for tag/property resource groups (afi.ai-style auto-protection) with policy attach/detach |
 | `RestoreModal.tsx` | Universal restore modal; switches mode based on `resourceKind` (user/mailbox, OneDrive, SharePoint, Entra) and embeds `EntraRestoreForm` |
 | `RoundedSelect.tsx` | Custom dropdown with rounded popup menu (replaces native `<select>` which can't be styled) |
 | `SecretsTab.tsx` | Settings → Secrets table listing AES-256 KMS keys; opens `AddSecretModal` (variant=kms) |

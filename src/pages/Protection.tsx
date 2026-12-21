@@ -4,7 +4,6 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getResources, resourceMatchesQuery, type ResourceItem, type ResourceListResponse, assignPolicy, unassignPolicy, bulkAssignPolicy, bulkAssignPolicyByFilter, triggerBackup, triggerDiscovery, backupUserWithDiscovery } from '../services/resource';
 import { buildBulkFilter, selectAllBannerState } from '../utils/bulkSelection';
 import { getSlaPoliciesPage, type SlaPolicy } from '../services/sla';
-// import { SnapshotService, type SnapshotItem as SnapshotListItem } from '../services/snapshot';
 import { usePersistentTab } from '../hooks/usePersistentTab';
 import { fmtLocalDate, fmtLocalTime, parseAsUtc } from '../utils/datetime';
 import { prettifyEnumLabel } from '../utils/display';
@@ -1069,23 +1068,6 @@ function ProtectionScope() {
             <svg className="search-icon" viewBox="0 0 15 15" fill="none" stroke="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M8.5 8.5L10.5 10.5M7 9.5C5.61929 9.5 4.5 8.38071 4.5 7C4.5 5.61929 5.61929 4.5 7 4.5C8.38071 4.5 9.5 5.61929 9.5 7C9.5 8.38071 8.38071 9.5 7 9.5Z" /></svg>
           </div>
           <div className="action-buttons">
-            {/*}
-            <div className="action-btn-wrapper" style={{ position: 'relative' }}>
-              <button
-                className="action-btn"
-                disabled={selectedResources.length === 0 || hasUnprotectedSelected}
-                onClick={handleBatchBackup}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 14, height: 14 }}><polygon points="5 3 19 12 5 21 5 3" /></svg>
-                Backup now{selectedResources.length > 0 ? ` (${selectedResources.length})` : ''}
-              </button>
-              {hasUnprotectedSelected && selectedResources.length > 0 && (
-                <div className="tooltip-box">
-                  Resources that are not protected can't get data backups
-                </div>
-              )}
-              </div>
-              */}
             <div className="sla-assign-wrapper" ref={slaDropdownRef} style={{ position: 'relative' }}>
               <button className="action-btn" disabled={bulkBusy || (!selectAllMatching && selectedResources.length === 0)} onClick={() => setShowSlaDropdown(!showSlaDropdown)}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 14, height: 14 }}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
@@ -1430,14 +1412,6 @@ function ProtectionScope() {
                   >
                     Recover <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 14, height: 14, marginLeft: 2, verticalAlign: 'middle' }}><polyline points="9 18 15 12 9 6" /></svg>
                   </button>
-                  {/* <button
-                    className="action-btn-sm"
-                    onClick={() => handleViewSnapshots(resource)}
-                    disabled={!resource.protections?.[0]?.policy_id}
-                    title={!resource.protections?.[0]?.policy_id ? 'Assign an SLA policy before viewing snapshots' : ''}
-                  >
-                    Snapshots
-                  </button> */}
                 </td>
               </tr>
             )})}
@@ -1485,66 +1459,6 @@ function ProtectionScope() {
         </div>
       )}
 
-      {/* Snapshot Modal - Currently disabled
-      {snapshotModalOpen && selectedResource && (
-        <div className="modal-overlay" onClick={() => setSnapshotModalOpen(false)}>
-          <div className="modal-content modal-large" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Snapshots for {selectedResource.name}</h2>
-              <button className="modal-close" onClick={() => setSnapshotModalOpen(false)}>×</button>
-            </div>
-            <div className="modal-body">
-              {snapshotsLoading ? (
-                <div className="loading-container">
-                  <div className="spinner" />
-                  <p>Loading snapshots...</p>
-                </div>
-              ) : snapshots.length === 0 ? (
-                <div className="empty-state">
-                  <p>No snapshots found for this resource</p>
-                </div>
-              ) : (
-                <table className="snapshots-table">
-                  <thead>
-                    <tr>
-                      <th>Type</th>
-                      <th>Label</th>
-                      <th>Items</th>
-                      <th>Size</th>
-                      <th>Date</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {snapshots.map(snap => (
-                      <tr key={snap.id}>
-                        <td>{snap.type}</td>
-                        <td>{snap.label || '-'}</td>
-                        <td>{snap.itemCount}</td>
-                        <td>{formatSize(snap.size)}</td>
-                        <td>{fmtLocal(snap.createdAt)}</td>
-                        <td>
-                          <span className={`status-badge ${snap.status.toLowerCase()}`}>{snap.status}</span>
-                        </td>
-                        <td>
-                          <button
-                            className="action-btn-sm"
-                            onClick={() => handleRecoverFromSnapshot(snap.id)}
-                          >
-                            Restore
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-      */}
     </div>
   );
 }
