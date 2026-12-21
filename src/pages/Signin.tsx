@@ -70,7 +70,7 @@ export default function Signin() {
 
         <p className="auth-subtitle">Sign in to your account</p>
 
-        {error && <div style={{color: '#dc2626', fontSize: 14, marginBottom: 16}}>{error}</div>}
+        {error && <div className="auth-error" role="alert">{error}</div>}
 
         <button className="microsoft-btn" onClick={handleMicrosoftLogin} disabled={loading}>
           <svg viewBox="0 0 24 24" fill="currentColor" style={{width: 20, height: 20}}>

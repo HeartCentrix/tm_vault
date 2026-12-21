@@ -1,10 +1,20 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDataSources } from '../services/datasource';
 import type { DataSourceType } from '../services/datasource';
 import { MicrosoftLogo, AzureLogo } from './BrandLogos';
 import VersionBadge from './VersionBadge';
 import './Header.css';
+
+declare global {
+  interface Window {
+    tmTheme: {
+      current: () => 'dark' | 'light';
+      subscribe: (listener: () => void) => () => void;
+      choose: (value: 'dark' | 'light' | 'system') => void;
+    };
+  }
+}
 
 interface HeaderProps {
   selectedSource: DataSourceType | null;
@@ -18,24 +28,14 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [dataSources, setDataSources] = useState<DataSourceType[]>([]);
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('tm-theme');
-    if (saved === 'light' || saved === 'dark') return saved;
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  });
+  const theme = useSyncExternalStore(window.tmTheme.subscribe, window.tmTheme.current);
+  const toggleTheme = () => window.tmTheme.choose(theme === 'dark' ? 'light' : 'dark');
   const dropdownRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     getDataSources().then(setDataSources).catch(console.error);
   }, []);
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('tm-theme', theme);
-  }, [theme]);
-
-  const toggleTheme = () => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
 
   const displaySourceName = selectedSource?.name || 'All data sources';
   const filteredDataSources = dataSources.filter(ds =>
@@ -213,6 +213,10 @@ export default function Header({ selectedSource, onSelectSource, onOpenAddSource
                   <div className="user-email">{(() => { try { return JSON.parse(localStorage.getItem('user') || '{}').email || ''; } catch { return ''; } })()}</div>
                 </div>
                 <div className="dropdown-divider"></div>
+                <button className="use-system-theme" onClick={() => {
+                  window.tmTheme.choose('system');
+                  setIsUserMenuOpen(false);
+                }}>Use system theme</button>
                 <button className="logout-item" onClick={() => {
                   localStorage.removeItem('access_token');
                   localStorage.removeItem('refresh_token');
