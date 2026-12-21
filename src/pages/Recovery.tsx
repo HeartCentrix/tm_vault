@@ -6,6 +6,7 @@ import {
   type ContentSnapshotsResponse, type CalendarSelectionScope, type SnapshotItemDetail,
 } from '../services/snapshot';
 import { type RecoveryItem } from '../services/recovery';
+import { actionPoint, pointTimeline } from '../utils/recoveryPoint';
 import { pageCoverage, selectLoadedRows } from '../utils/pageSelection';
 import { initialChatSelection } from '../utils/chatSelection';
 import { walkAllPages } from '../utils/folderWalk';
@@ -2986,14 +2987,6 @@ function odFileIcon(name: string): React.ReactNode {
 // arrow on Name with no handler anywhere, implying four sortable
 // columns where there were none (QA TMV-014).
 type OneDriveSort = 'name_asc' | 'modified_desc';
-
-// How far a pinned recovery point may reach when it is mapped onto
-// another content type's timeline. The five surface snapshots of ONE
-// "Backup now" land within a second or two of each other (2026-08-11:
-// contacts 18:11:56.836 → chats 18:11:57.524) while consecutive runs
-// are hours apart, so two minutes always resolves inside the run the
-// user picked and can never jump forward into the next one.
-const PIN_FANOUT_TOLERANCE_MS = 2 * 60 * 1000;
 
 function OneDriveTable({
   items, folders, view, selectedFolder, onOpenFolder,
@@ -7212,38 +7205,9 @@ export default function Recovery() {
   // off this state, so guarding the root guards the whole page.
   const contentSnapshotsKeyRef = useRef(0);
 
-  // The point in time the user picked in the Version dropdown, kept as
-  // a TIMESTAMP rather than as a snapshot id. null = "always the
-  // latest".
-  //
-  // A snapshot id only ever means something on one content type: every
-  // tab is backed by its OWN Tier-2 child resource with its own
-  // timeline (this pilot account: 22 calendar snapshots, 22 mail, 17
-  // OneDrive, 17 chats, 1 contacts — 110 in total across 7 resources).
-  // Carrying the id across a tab switch is what pointed one tab's query
-  // at another tab's snapshot (QA TMV-002). Carrying the TIMESTAMP
-  // instead lets each tab resolve the same recovery point on its own
-  // timeline, which is also what makes the selection survive a tab
-  // switch instead of snapping back to "Select version" (QA TMV-031).
-  //
-  // Not keyed on batchId even though a batch usually does span the
-  // children (2026-08-11: batch 2123e84f covers the parent + mail +
-  // onedrive + calendar): not every child is in every batch — this
-  // identity has 22 completed mail and calendar snapshots, 17 OneDrive,
-  // 16 chats and exactly 1 contacts — so a batch-id join returns
-  // nothing for the tabs that sat out that run. Nearest-at-or-before
-  // always has an answer, and inside a batch the surfaces land under a
-  // second apart, far inside the tolerance below.
-  const [pinnedVersionAt, setPinnedVersionAt] = useState<number | null>(null);
-  // WHICH content tab the pin was set on. A pin must never move another
-  // tab off its latest backup: clicking the sole Contacts entry (4 days
-  // stale) was measured moving Mail 8/11->8/7, OneDrive 8/11->8/7,
-  // Calendar 8/11->8/7 and Chats 2026-08-11->2026-07-31 — eleven days and
-  // 452,609 -> 227,539 items — with nothing on screen announcing it, and a
-  // Recover afterwards would have restored the older data. Cross-tab
-  // pinning was requested by no finding; TMV-031 only asked that the
-  // picker keep its LABEL instead of reading "Select version".
-  const [pinnedVersionFor, setPinnedVersionFor] = useState<string | null>(null);
+  // Each tab has a distinct child resource. Keep the exact choice on
+  // that tab, even when two points have identical timestamps.
+  const [pinnedPoints, setPinnedPoints] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!selectedResource) {
@@ -7264,8 +7228,7 @@ export default function Recovery() {
     setSelectedItems(new Set());
     // A recovery point picked on the previous resource says nothing
     // about this one's backup history.
-    setPinnedVersionAt(null);
-    setPinnedVersionFor(null);
+    setPinnedPoints({});
     setSnapshotsLoading(true);
     setResolverFailed(false);
     const myKey = ++contentSnapshotsKeyRef.current;
@@ -7301,8 +7264,8 @@ export default function Recovery() {
         const newestCompleted = snapList
           .filter((s: any) => (s.status || '').toUpperCase() === 'COMPLETED')
           .sort((a: any, b: any) => {
-            const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-            const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+            const ta = parseAsUtc(a.createdAt)?.getTime() ?? 0;
+            const tb = parseAsUtc(b.createdAt)?.getTime() ?? 0;
             return tb - ta;
           })[0];
         if (newestCompleted) {
@@ -7331,125 +7294,25 @@ export default function Recovery() {
     && !activeContentEntry
     && !((activeContentType === 'mail' || activeContentType === 'contacts') && contentSnapshots.byContent.archive);
 
-  // The snapshots the ACTIVE TAB can legally be pointed at — i.e. the
-  // timeline of the Tier-2 child that actually holds this content type.
-  //
-  // 2026-08-11 (QA TMV-002): the Version dropdown was fed the whole
-  // `snapshots` array — 110 rows (102 COMPLETED) spanning the
-  // ENTRA_USER parent and all five Tier-2 children. RecoveryToolbar
-  // then collapses those into 45 entries keyed by batch and keeps the
-  // row with the highest itemCount as each entry's representative — so
-  // the newest entry resolves to snapshot 6c726320, the CALENDAR row of
-  // batch 2123e84f (2,297 items) rather than that batch's mail row
-  // (80). Picking it while the Mail tab was open sent the calendar
-  // snapshot id to /mail, exactly as the QA pass observed. The backend
-  // is not the problem: it scopes correctly, resolving successively
-  // newer calendar snapshots to 3 → 2,625 → 5,418 events. The dropdown
-  // just has to stop offering ids that belong to another surface.
-  //
-  // Scoping to the tab's own child makes an invalid (contentType,
-  // snapshotId) pair unrepresentable — and, because each child holds at
-  // most one snapshot per batch (mail 22/22 buckets, onedrive 17/17,
-  // calendar 22/22, chats 16/16), it also stops the toolbar's bucketing
-  // from HIDING the selected id: 57 of the 102 ids were unreachable
-  // representatives-of-nothing before, which is why the picker read
-  // "Select version" on OneDrive but showed a value on Calendar
-  // (QA TMV-031).
-  //
-  // Falls back to the unfiltered list when there is no resolver entry:
-  // Tier-1 direct mailboxes, Azure DB / VM / SharePoint / Power BI all
-  // own their snapshots directly and have nothing to filter by.
-  const tabSnapshots = useMemo(() => {
-    if (missingTab || resolverFailed) return [];
-    const childId = activeContentEntry?.childResourceId;
-    if (!childId) return snapshots;
-    const scoped = snapshots.filter(s => s.resourceId === childId);
-    // The snapshot this tab is ACTUALLY READING must always be selectable,
-    // even when /snapshots omits it. Verified live: the resolver puts
-    // Contacts on snapshot a37f4537, but /snapshots?include_children=true
-    // returns only ONE row for that child because the list endpoint drops
-    // item_count=0 snapshots (110 API rows vs 116 in the DB). Without this
-    // union the picker cannot find the displayed snapshot and falls back to
-    // reading "Select version" — i.e. TMV-031 unfixed on Contacts, which is
-    // exactly the tab the original finding was raised against.
-    const shown = activeContentEntry?.snapshotId;
-    const withShown = shown && !scoped.some(s => s.id === shown)
-      ? [...scoped, ...snapshots.filter(s => s.id === shown)]
-      : scoped;
-    // Deliberately NOT falling back to the unfiltered cross-surface list.
-    // That fallback made an invalid (contentType, snapshotId) pair
-    // representable — pick a "version" belonging to another content type and
-    // the tab reads the wrong timeline, which is TMV-002 restated. An empty
-    // picker on a tab with no listable snapshots is honest; offering another
-    // surface's snapshots is not.
-    return withShown;
-  }, [missingTab, resolverFailed, snapshots, activeContentEntry?.childResourceId, activeContentEntry?.snapshotId]);
+  const tabSnapshots = useMemo(() => missingTab || resolverFailed
+    ? [] : pointTimeline(snapshots, activeContentEntry),
+  [missingTab, resolverFailed, snapshots, activeContentEntry]);
 
-  // Map a pinned recovery point onto THIS tab's timeline: the newest of
-  // its snapshots that is not newer than the pin (see
-  // PIN_FANOUT_TOLERANCE_MS at module scope for the window).
-  const resolvePinnedSnapshot = useCallback((at: number, candidates: SnapshotItem[]): string | null => {
-    const completed = candidates
-      .filter(s => (s.status || '').toUpperCase() === 'COMPLETED' && s.createdAt)
-      .map(s => ({ id: s.id, t: new Date(/Z|[+-]\d{2}:?\d{2}$/.test(s.createdAt) ? s.createdAt : s.createdAt + 'Z').getTime() }))
-      .filter(s => !Number.isNaN(s.t))
-      .sort((a, b) => b.t - a.t);
-    if (completed.length === 0) return null;
-    // The snapshot the user actually clicked always wins on the tab
-    // they clicked it — never let the tolerance window redirect a pick
-    // to a sibling that happens to be a few hundred ms newer.
-    const exact = completed.find(s => s.t === at);
-    if (exact) return exact.id;
-    const hit = completed.find(s => s.t <= at + PIN_FANOUT_TOLERANCE_MS);
-    // Every snapshot of this surface is NEWER than the pin — the tab
-    // simply wasn't being backed up yet at that point in time. Its
-    // oldest is the closest honest answer.
-    return (hit || completed[completed.length - 1]).id;
-  }, []);
-
-  // When the resolver loads OR the active tab changes, swap
-  // selectedSnapshotId to whatever snapshot backs that tab. `null` means
-  // the tab has no content yet — render empty state, do NOT fall back to
-  // the parent's snapshot: each Tier 2 child owns its own snapshots, and
-  // the parent only holds identity items (profile/manager/group
-  // memberships), so cross-using its folder_paths on another tab leaks
-  // folder rows from an unrelated snapshot into the left panel.
-  //
-  // Skip when the resource isn't M365-shaped (Azure DB / VM / SharePoint
-  // / Power BI don't use contentSnapshots at all) — otherwise this
-  // effect would reset the selection to '' on every render and fight
-  // with the RecoveryToolbar's auto-select of the newest COMPLETED
-  // snapshot.
   useEffect(() => {
-    const entry = activeContentEntry;
-    // A pinned recovery point wins over the resolver's "latest", but it
-    // is always resolved WITHIN this tab's own timeline.
-    const target = (pinnedVersionAt != null && pinnedVersionFor === activeContentType)
-      ? (resolvePinnedSnapshot(pinnedVersionAt, tabSnapshots) ?? entry?.snapshotId ?? null)
-      : (entry?.snapshotId ?? null);
-    // Record the swap target unconditionally (null when there is no
-    // resolver entry) so the items effect can tell "a swap is incoming —
-    // this run's selectedSnapshotId is transient" apart from "no resolver
-    // for this tab — selectedSnapshotId is authoritative".
+    const pinned = pinnedPoints[activeContentType];
+    const target = pinned && tabSnapshots.some(s => s.id === pinned && s.status?.toUpperCase() === 'COMPLETED')
+      ? pinned : activeContentEntry?.snapshotId ?? null;
+    // Keep the items effect from querying a sibling during a tab switch.
     pendingSnapSwapRef.current = target;
     if (missingTab) setSelectedSnapshotId('');
     else if (target) setSelectedSnapshotId(target);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [missingTab, contentSnapshots, activeContentType, tabSnapshots, pinnedVersionAt, pinnedVersionFor, resolvePinnedSnapshot]);
+  }, [missingTab, activeContentEntry, activeContentType, tabSnapshots, pinnedPoints]);
 
-  // Version dropdown pick. Stores the point in time (see
-  // pinnedVersionAt) as well as switching to the id, so the choice
-  // survives a content-tab switch instead of resetting to
-  // "Select version" (QA TMV-031).
   const handleSelectVersion = useCallback((id: string) => {
-    const snap = tabSnapshots.find(s => s.id === id) || snapshots.find(s => s.id === id);
-    const raw = snap?.createdAt;
-    let t = Number.NaN;
-    if (raw) t = new Date(/Z|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + 'Z').getTime();
-    setPinnedVersionAt(Number.isNaN(t) ? null : t);
-    setPinnedVersionFor(Number.isNaN(t) ? null : activeContentType);
+    if (!tabSnapshots.some(s => s.id === id && s.status?.toUpperCase() === 'COMPLETED')) return;
+    setPinnedPoints(prev => ({ ...prev, [activeContentType]: id }));
     setSelectedSnapshotId(id);
-  }, [tabSnapshots, snapshots, activeContentType]);
+  }, [tabSnapshots, activeContentType]);
 
   // Debounce the search box so we don't refetch on every keystroke. 300ms
   // strikes a reasonable balance between responsiveness and request volume
@@ -8452,6 +8315,9 @@ export default function Recovery() {
     );
   }
 
+  const point = snapshotsLoading || resolverFailed || missingTab ? undefined
+    : actionPoint(selectedSnapshotId, tabSnapshots,
+      archiveSelected ? contentSnapshots?.byContent.archive : activeContentEntry, archiveSelected);
   const selectedRecoveryItems = recoveryItems.filter((item) => selectedItems.has(item.id));
   const restoreItemName = selectedRecoveryItems.length === 1
     ? selectedRecoveryItems[0].name
@@ -9519,8 +9385,8 @@ export default function Recovery() {
               // sends item ids only, so acting now would export part of the folder).
               selectedCount={selectionPending.length ? 0 : selectionScope.count}
               downloadError={inlineDownloadError || downloadError}
-              downloadDisabled={missingTab || resolverFailed || inlineDownloadRunning || selectionPending.length > 0}
-              recoverDisabled={missingTab || resolverFailed || toolbarIsChat || groupMailTab || selectionPending.length > 0}
+              downloadDisabled={!point || inlineDownloadRunning || selectionPending.length > 0}
+              recoverDisabled={!point || toolbarIsChat || groupMailTab || selectionPending.length > 0}
               // Microsoft refuses app-only creation of group conversation threads (403), so a
               // restore cannot work; Download still exports them.
               recoverNote={groupMailTab ? 'Group conversations can be downloaded, not restored' : undefined}
@@ -9915,12 +9781,8 @@ export default function Recovery() {
         // un-tick — the resolver subtracts exclusions from the union, so
         // an id in both lists would be dropped).
         const folderExclusions = selectionScope.excludedItemIds.filter(id => !selectedItems.has(id));
-        // Restore / download read the open tab's OWN backup (Mail, Contacts, Calendar, Archive… are
-        // separate child resources of a user), as the Online Archive always did. selectedSnapshotId can be
-        // a sibling's (Adele's view sat on her Calendar backup while Mail was still running), and the
-        // restore worker only reads that snapshot's resource: a ticked mail folder resolved to nothing.
-        const tabSnapshotId = contentSnapshots?.byContent?.[(archiveSelected ? 'archive' : activeContentType) as ContentTab]?.snapshotId;
-        const actionSnapshotIds = tabSnapshotId ? [tabSnapshotId] : (selectedSnapshotId ? [selectedSnapshotId] : []);
+        if (!point) return null;
+        const actionSnapshotIds = [point.id];
         let restoreFolderPaths: string[] | undefined;
         // Ids under a ticked folder travel as that folder's path, never one by one.
         if (siteFolderSelected.size > 0) restoreFolderPaths = selectionScope.folderPaths;
@@ -9968,7 +9830,7 @@ export default function Recovery() {
               chatRestoreUnsupported={isChatRestoreUnsupported}
               folderPaths={restoreFolderPaths}
               excludedItemIds={folderExclusions.length > 0 ? folderExclusions : undefined}
-              snapshotDate={snapshots.find(s => s.id === selectedSnapshotId)?.createdAt}
+              snapshotDate={point.date}
             />
             <DownloadModal
               isOpen={downloadModalOpen}
@@ -9988,11 +9850,7 @@ export default function Recovery() {
               preserveTree={oneDriveFolderSelected.size > 0 || genericFolderSelected.size > 0}
               folderPaths={downloadFolderPaths}
               excludedItemIds={folderExclusions.length > 0 ? folderExclusions : undefined}
-              snapshotDate={
-                contentSnapshots?.byContent[activeContentType as ContentTab]?.createdAt
-                || snapshots.find(s => s.id === selectedSnapshotId)?.createdAt
-                || undefined
-              }
+              snapshotDate={point.date}
               resourceId={selectedResource?.id}
               resourceKind={effectiveResourceKind}
               threadPath={threadPath}

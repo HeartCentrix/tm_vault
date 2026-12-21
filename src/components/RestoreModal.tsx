@@ -1,10 +1,10 @@
+import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import './RestoreModal.css';
 import { RestoreService } from '../services/restore';
 import { buildRestoreRequest, getRestoreValidationError, type RestoreOptions } from '../utils/restoreRequest';
 import { getResourcesByType, type ResourceItem } from '../services/resource';
-import { fmtLocalDate } from '../utils/datetime';
 import { EntraRestoreForm, type EntraRestoreSelection } from './EntraRestoreForm';
 
 interface RestoreModalProps {
@@ -303,9 +303,7 @@ export function RestoreModal({ isOpen, onClose, itemIds, snapshotIds, itemName, 
     }
   };
 
-  const dateLabel = snapshotDate
-    ? fmtLocalDate(snapshotDate, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
-    : '';
+  const dateLabel = pointLabel(snapshotDate);
 
   if (success) {
     return (

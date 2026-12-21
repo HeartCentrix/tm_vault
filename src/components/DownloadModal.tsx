@@ -1,3 +1,4 @@
+import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useRef, useState } from 'react';
 import './RestoreModal.css';
 import './DownloadModal.css';
@@ -340,12 +341,7 @@ export function DownloadModal({
     }
   })();
 
-  const dateLabel = snapshotDate
-    ? new Date(snapshotDate).toLocaleDateString('en-US', {
-        month: 'short', day: 'numeric', year: 'numeric',
-        hour: 'numeric', minute: '2-digit', hour12: true,
-      })
-    : '';
+  const dateLabel = pointLabel(snapshotDate);
 
   const handleDownload = async () => {
     // Background delivery survives closing the modal; modal state does not.

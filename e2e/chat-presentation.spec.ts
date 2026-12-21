@@ -264,3 +264,64 @@ for (const whole of [true, false]) {
     expect(estimate()?.chatId).toBeUndefined();
   });
 }
+
+test.describe('historical recovery points', () => {
+  test.use({ timezoneId: 'Asia/Kolkata' });
+  test('version, message list, download date and estimate use the same historical point', async ({ page }) => {
+    const requests = await fixture(page);
+    const older = '30000000-0000-0000-0000-000000000002';
+    const common = { resourceId: child, size: 100, status: 'COMPLETED', type: 'FULL', itemCount: 2 };
+    await page.route('**/snapshots?*', route => route.fulfill({ json: {
+      content: [
+        { ...common, id: snapshot, createdAt: '2026-11-01T10:00:00Z' },
+        { ...common, id: older, createdAt: '2026-10-01T18:45:00' },
+      ], totalElements: 2, totalPages: 1, size: 200, number: 1,
+    } }));
+    await page.goto(routePath);
+    await expect(page.locator('.chat-item-text')).toContainText('Message from chat-a');
+    await page.locator('.recovery-toolbar-version-select').click();
+    await page.getByRole('option', { name: /Oct 2, 2026.*12:15 AM/ }).click({ timeout: 5000 });
+    await expect.poll(() => requests.some(r => r.path.endsWith('/' + older + '/chats'))).toBe(true);
+    await expect(page.locator('.chat-item-text')).toContainText('Message from chat-a');
+    await page.locator('.folder-check').first().check();
+    await page.locator('.recovery-toolbar-btn-download').click();
+    await expect.poll(() => requests.filter(r => r.path.endsWith('/exports/chat/estimate')).at(-1)?.body?.snapshotIds)
+      .toEqual([older]);
+    await expect(page.getByText(/Download from the backup version/)).toContainText(/Oct 2, 2026.*12:15 AM/);
+  });
+
+  test('mail restore submits the historical point shown in the confirmation', async ({ page }) => {
+    const requests = await fixture(page);
+    const older = '30000000-0000-0000-0000-000000000002';
+    const common = { resourceId: child, size: 100, status: 'COMPLETED', type: 'FULL', itemCount: 1 };
+    await page.route('**/content-snapshots', route => route.fulfill({ json: {
+      resourceId: resource, snapshotCount: 2,
+      byContent: { mail: { snapshotId: snapshot, childResourceId: child, itemCount: 1,
+        bytesTotal: 100, createdAt: '2026-11-01T10:00:00Z' } },
+    } }));
+    await page.route('**/snapshots?*', route => route.fulfill({ json: {
+      content: [
+        { ...common, id: snapshot, createdAt: '2026-11-01T10:00:00Z' },
+        { ...common, id: older, createdAt: '2026-10-01T18:45:00' },
+      ], totalElements: 2, totalPages: 1, size: 200, number: 1,
+    } }));
+    await page.route('**/snapshots/folders?*', route => route.fulfill({ json: [{ path: '/Inbox', count: 1 }] }));
+    await page.route('**/snapshots/*/mail?*', route => {
+      const id = route.request().url().includes(older) ? older : snapshot;
+      const subject = id === older ? 'Older mail' : 'Current mail';
+      return route.fulfill({ json: { content: [{ id: 'mail-' + id, name: subject, snapshotId: id,
+        itemType: 'EMAIL', folderPath: '/Inbox', metadata: { raw: { subject } } }], totalElements: 1, totalPages: 1 } });
+    });
+    await page.goto(routePath.replace('tab=chats', 'tab=mail'));
+    await expect(page.locator('.email-item-subject')).toHaveText('Current mail');
+    await page.locator('.recovery-toolbar-version-select').click();
+    await page.getByRole('option', { name: /Oct 2, 2026.*12:15 AM/ }).click({ timeout: 5000 });
+    await expect(page.locator('.email-item-subject')).toHaveText('Older mail');
+    await page.locator('.email-item-row input[type=checkbox]').check({ timeout: 5000 });
+    await page.locator('.recovery-toolbar-btn-recover').click({ timeout: 5000 });
+    await expect(page.getByText(/Recover from backup version/)).toContainText(/Oct 2, 2026.*12:15 AM/);
+    await page.locator('.modal-footer .btn-recover').click();
+    await expect.poll(() => requests.find(r => r.path.endsWith('/jobs/restore'))?.body)
+      .toMatchObject({ snapshotIds: [older], itemIds: ['mail-' + older] });
+  });
+});
