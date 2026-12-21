@@ -1,3 +1,4 @@
+import AlertNotifications from '../components/AlertNotifications';
 import { useState, useEffect } from 'react';
 import { reportService } from '../services/reports';
 import type { WebhookConfig } from '../services/reports';
@@ -486,6 +487,8 @@ export default function Configuration() {
             />
           </>
         )}
+
+        <AlertNotifications />
 
         {/* Save Button */}
         <div className="config-save-bar">
