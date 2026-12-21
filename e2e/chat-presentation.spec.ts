@@ -325,3 +325,86 @@ test.describe('historical recovery points', () => {
       .toMatchObject({ snapshotIds: [older], itemIds: ['mail-' + older] });
   });
 });
+
+const archiveSnapshot = '30000000-0000-0000-0000-000000000003';
+
+async function mailboxFixture(page: Page) {
+  const requests = await fixture(page);
+  const point = { snapshotId: snapshot, childResourceId: child, itemCount: 3,
+    bytesTotal: 100, createdAt: '2026-11-01T10:00:00Z' };
+  await page.route('**/content-snapshots', route => route.fulfill({ json: {
+    resourceId: resource, snapshotCount: 2,
+    byContent: { mail: point, archive: { ...point, snapshotId: archiveSnapshot, childResourceId: 'archive' } },
+  } }));
+  const paths = ['/Inbox', '/Inbox/Projects', '/Inbox-Old'];
+  await page.route('**/snapshots/folders?*', route => route.fulfill({ json: paths.map(path => ({ path, count: 1 })) }));
+  await page.route('**/snapshots/*/mail?*', route => {
+    const archived = route.request().url().includes(archiveSnapshot);
+    const content = paths.map((folderPath, i) => {
+      const subject = (archived ? 'Archived ' : 'Primary ') + i;
+      return { id: subject, name: subject, snapshotId: archived ? archiveSnapshot : snapshot,
+        itemType: 'EMAIL', folderPath, metadata: { raw: { subject } } };
+    });
+    return route.fulfill({ json: { content, totalElements: content.length, totalPages: 1 } });
+  });
+  await page.goto(routePath.replace('tab=chats', 'tab=mail'));
+  await expect(page.locator('.email-item-subject').first()).toHaveText('Primary 0');
+  const submit = async () => {
+    await page.locator('.recovery-toolbar-btn-recover').click({ timeout: 5000 });
+    await page.locator('.modal-footer .btn-recover').click({ timeout: 5000 });
+    return () => requests.find(r => r.path.endsWith('/jobs/restore'))?.body;
+  };
+  return { submit, requests };
+}
+
+test('folder scope includes descendants and preserves explicit exclusions and separate IDs', async ({ page }) => {
+  const { submit } = await mailboxFixture(page);
+  const primary = page.locator('.folder-item.has-check:not(.archive-folder-item)');
+  const parent = primary.filter({ hasText: /^Inbox1$/ }).locator('input');
+  const child = primary.filter({ hasText: 'Projects' }).locator('input');
+  await parent.check({ timeout: 4000 });
+  await expect(child).toBeChecked();
+  await expect(child).toBeDisabled();
+  const rows = page.locator('.email-item-row input');
+  await expect(rows.nth(1)).toBeChecked();
+  await expect(rows.nth(2)).not.toBeChecked();
+  await rows.nth(1).uncheck();
+  await expect(parent).toHaveJSProperty('indeterminate', true);
+  await rows.nth(2).check();
+  await expect.poll(await submit()).toMatchObject({
+    snapshotIds: [snapshot], folderPaths: ['/Inbox'], excludedItemIds: ['Primary 1'], itemIds: ['Primary 2'],
+  });
+});
+
+test('folder scope switches to the archive even when folder names match primary mail', async ({ page }) => {
+  const { submit } = await mailboxFixture(page);
+  await page.locator('.email-item-row input').first().check();
+  await page.locator('.archive-folder-item.has-check').filter({ hasText: 'Projects' }).locator('input').check();
+  await expect(page.locator('.email-item-subject').first()).toHaveText('Archived 0');
+  await expect(page.locator('.email-item-row input:checked')).toHaveCount(1);
+  await expect.poll(await submit()).toMatchObject({
+    snapshotIds: [archiveSnapshot], workloads: ['Archive'], folderPaths: ['/Inbox/Projects'], itemIds: [],
+  });
+});
+
+test('folder scope returns to primary mail and clearing a parent also clears prior child ticks', async ({ page }) => {
+  const { submit } = await mailboxFixture(page);
+  await page.locator('.archive-folder-item.has-check').filter({ hasText: 'Projects' }).locator('input').check();
+  await expect(page.locator('.email-item-subject').first()).toHaveText('Archived 0');
+  const primary = page.locator('.folder-item.has-check:not(.archive-folder-item)');
+  const child = primary.filter({ hasText: 'Projects' }).locator('input');
+  const parent = primary.filter({ hasText: /^Inbox1$/ }).locator('input');
+  await child.check();
+  await expect(page.locator('.email-item-subject').first()).toHaveText('Primary 0');
+  await expect(parent).toHaveJSProperty('indeterminate', true);
+  await parent.check();
+  await expect(child).toBeDisabled();
+  await parent.uncheck();
+  await expect(child).toBeEnabled();
+  await expect(page.locator('.folder-check:checked')).toHaveCount(0);
+  await expect(page.locator('.email-item-row input:checked')).toHaveCount(0);
+  await child.check();
+  await expect.poll(await submit()).toMatchObject({
+    snapshotIds: [snapshot], folderPaths: ['/Inbox/Projects'], itemIds: [],
+  });
+});

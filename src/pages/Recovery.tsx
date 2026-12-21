@@ -10,9 +10,20 @@ import { actionPoint, pointTimeline } from '../utils/recoveryPoint';
 import { pageCoverage, selectLoadedRows } from '../utils/pageSelection';
 import { initialChatSelection } from '../utils/chatSelection';
 import { walkAllPages } from '../utils/folderWalk';
-import { folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
+import { folderChecks, toggleFolderRoot, folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
 
 const NO_FOLDERS: Set<string> = new Set();
+const inactiveFolder = { checked: false, partial: false, inherited: false };
+const inheritedHint = 'Included by a parent folder. Clear the parent to select folders separately.';
+
+function folderCheckbox(state: ReturnType<ReturnType<typeof folderChecks>>, title: string) {
+  return {
+    checked: state.checked,
+    disabled: state.inherited,
+    title: state.inherited ? inheritedHint : title,
+    ref: (el: HTMLInputElement | null) => { if (el) el.indeterminate = state.partial; },
+  };
+}
 
 
 // Views that render a resource's whole file list (SharePoint, Groups & Teams, Entra, Power BI, Azure DB)
@@ -2991,7 +3002,7 @@ type OneDriveSort = 'name_asc' | 'modified_desc';
 function OneDriveTable({
   items, folders, view, selectedFolder, onOpenFolder,
   selectedItems, onToggleItem, onSelectAll, allChecked, allIndeterminate,
-  onFolderCheck, folderBusy, folderSelected,
+  onFolderCheck, folderBusy, checkFolder,
   snapshotId, sort, onSortChange, emptyLabel, selectLabel,
 }: {
   items: RecoveryItem[];
@@ -3008,7 +3019,7 @@ function OneDriveTable({
   allIndeterminate: boolean;
   onFolderCheck: (folderPath: string) => void;
   folderBusy: Set<string>;
-  folderSelected: Set<string>;
+  checkFolder: ReturnType<typeof folderChecks>;
   snapshotId: string | null;
   emptyLabel: string;
   selectLabel: string;
@@ -3075,22 +3086,17 @@ function OneDriveTable({
         )}
         {subFolders.map(sf => {
           const busy = folderBusy.has(sf.fullPath);
-          const checked = folderSelected.has(sf.fullPath);
+          const state = checkFolder(sf.fullPath);
           return (
             <div
               key={`folder:${sf.fullPath}`}
-              className={`od-row od-row-folder ${checked ? 'selected' : ''}`}
+              className={`od-row od-row-folder ${state.checked ? 'selected' : ''}`}
               onClick={() => onOpenFolder(sf.fullPath)}
             >
               <div className="od-td od-td-check" onClick={e => e.stopPropagation()}>
-                {/* Checkbox selects EVERY file under this folder (recursive).
-                    Backend returns all ids where folder_path starts with
-                    sf.fullPath; those get toggled into selectedItems.
-                    Checked state flips immediately for UX feedback; the id
-                    fetch resolves asynchronously underneath. */}
                 <input
                   type="checkbox"
-                  checked={checked}
+                  {...folderCheckbox(state, 'Select this folder and its subfolders')}
                   onChange={(e) => { e.stopPropagation(); onFolderCheck(sf.fullPath); }}
                   onClick={e => e.stopPropagation()}
                 />
@@ -3442,6 +3448,7 @@ function deriveDynamicColumns(rows: any[]): CatalogColumn[] | null {
 /** Path-based folder selection a view reports to the Recovery page (see folderSelection). */
 interface SiteSelection {
   ticked: Set<string>;
+  checkFolder: ReturnType<typeof folderChecks>;
   onTick: (path: string) => void;
   /** Rows the view has loaded: lets ticked folders show them ticked and turns an untick into an exclusion. */
   onRows: (rows: Array<{ id: string; folderPath?: string | null }>) => void;
@@ -3769,21 +3776,22 @@ function SharePointView({
                       // restore / download); the count is the server's, rolled up.
                       const folderPrefix = spPrefix + '/' + [...spPath, seg].join('/');
                       const folderCount = countUnder(folderPrefix);
-                      const folderChecked = isCovered(folderPrefix, ticked);
+                      const state = siteSelection?.checkFolder(folderPrefix) ?? inactiveFolder;
                       return (
                       <div
                         key={`folder-${seg}`}
-                        className={`od-row od-row-folder ${folderChecked ? 'selected' : ''}`}
+                        className={`od-row od-row-folder ${state.checked ? 'selected' : ''}`}
                         onClick={() => setSpPath([...spPath, seg])}
                         style={{ cursor: 'pointer' }}
                       >
                         <div className="od-td od-td-check" onClick={e => e.stopPropagation()}>
                           <input
                             type="checkbox"
-                            checked={folderChecked}
-                            disabled={folderCount === 0 || !siteSelection}
+                            checked={state.checked}
+                            ref={el => { if (el) el.indeterminate = state.partial; }}
+                            disabled={state.inherited || folderCount === 0 || !siteSelection}
                             onChange={() => siteSelection?.onTick(folderPrefix)}
-                            title={folderCount === 0
+                            title={state.inherited ? inheritedHint : folderCount === 0
                               ? 'No selectable files in this folder'
                               : `Select all ${folderCount.toLocaleString()} items in this folder, subfolders included`}
                           />
@@ -6901,6 +6909,7 @@ export default function Recovery() {
   // separate from `archiveFolder` (which is navigation only) so the user can
   // EITHER tick whole folders (folder-level PST) OR navigate into a folder and
   // tick individual items (item-level PST) — the two no longer collide.
+  const pendingFolder = useRef<{ archive: boolean; path: string } | null>(null);
   const [archiveFolderChecked, setArchiveFolderChecked] = useState<Set<string>>(new Set());
   const [archiveFolders, setArchiveFolders] = useState<SnapshotFolder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false);
@@ -7646,6 +7655,11 @@ export default function Recovery() {
     ticked: tickedFolders, selectedIds: selectedItems, folderOf: id => idFolderRef.current.get(id),
     excluded: folderExcludedIds, folders: siteFolderSelected.size ? siteFolders : archiveSelected ? archiveFolders : folders,
   });
+  const checkFolder = folderChecks(
+    tickedFolders,
+    selectionScope.itemIds.map(id => idFolderRef.current.get(id) ?? ''),
+    selectionScope.excludedItemIds.map(id => idFolderRef.current.get(id) ?? ''),
+  );
   function selectLoaded(checked: boolean) {
     if (activeContentType === 'chats') setThreadChatId(null);
     const { ids, exclusions } = selectLoadedRows(recoveryItems, checked, selectedItems, folderExcludedIds, tickedFolders);
@@ -7770,8 +7784,12 @@ export default function Recovery() {
     setSelectedItems(new Set());
     setThreadChatId(null);
     setOneDriveFolderSelected(new Set());
-    setGenericFolderSelected(new Set());
-    setArchiveFolderChecked(new Set());
+    // A click in the other mailbox switches snapshots. Carry only the
+    // folder that triggered the switch across this selection reset.
+    const pending = pendingFolder.current;
+    pendingFolder.current = null;
+    setGenericFolderSelected(new Set(pending && !archiveSelected && !pending.archive ? [pending.path] : []));
+    setArchiveFolderChecked(new Set(pending && archiveSelected && pending.archive ? [pending.path] : []));
     setSiteFolderSelected(new Set());
     setFolderExcludedIds(new Set());
     idFolderRef.current.clear();
@@ -8038,12 +8056,9 @@ export default function Recovery() {
   // comes from the server's folder counts (folderScope). Chats and OneDrive have their own handlers.
   const toggleFolderTick = useCallback((folderPath: string, ticked: Set<string>,
                                         setTicked: React.Dispatch<React.SetStateAction<Set<string>>>) => {
+    if (!folderPath.trim() || (!ticked.has(folderPath) && isCovered(folderPath, ticked))) return;
     const untick = ticked.has(folderPath);
-    setTicked(prev => {
-      const next = new Set(prev);
-      if (untick) next.delete(folderPath); else next.add(folderPath);
-      return next;
-    });
+    setTicked(prev => toggleFolderRoot(prev, folderPath));
     const under = (id: string) => isCovered(idFolderRef.current.get(id), [folderPath]);
     if (untick) {
       // Rows this tick covered go, unless another tick still covers them; its exclusions lapse.
@@ -8058,15 +8073,25 @@ export default function Recovery() {
     setFolderExcludedIds(prev => new Set([...prev].filter(id => !under(id))));
   }, []);
 
+  const switchMailbox = useCallback((archive: boolean, path: string) => {
+    pendingFolder.current = { archive, path };
+    setRecoveryItems([]);
+    setSelectedItems(new Set());
+    setArchiveFolder(null);
+    setArchiveSelected(archive);
+  }, []);
+
   const handleGenericFolderCheck = useCallback((folderPath: string) => {
     if (!selectedSnapshotId || !selectedResource) return;
+    if (archiveSelected) return switchMailbox(false, folderPath);
     toggleFolderTick(folderPath, genericFolderSelected, setGenericFolderSelected);
-  }, [selectedSnapshotId, selectedResource, genericFolderSelected, toggleFolderTick]);
+  }, [selectedSnapshotId, selectedResource, genericFolderSelected, toggleFolderTick, archiveSelected, switchMailbox]);
 
   const handleArchiveFolderCheck = useCallback((folderPath: string) => {
     if (!contentSnapshots?.byContent?.archive?.snapshotId) return;
+    if (!archiveSelected) return switchMailbox(true, folderPath);
     toggleFolderTick(folderPath, archiveFolderChecked, setArchiveFolderChecked);
-  }, [contentSnapshots, archiveFolderChecked, toggleFolderTick]);
+  }, [contentSnapshots, archiveFolderChecked, toggleFolderTick, archiveSelected, switchMailbox]);
 
   // OneDrive folder (or the whole drive at "/"): the same path tick — a drive of any size is never
   // enumerated; restore / download send the path and the server expands it.
@@ -8086,10 +8111,11 @@ export default function Recovery() {
   }, []);
   const siteSelection = useMemo<SiteSelection>(() => ({
     ticked: siteFolderSelected,
+    checkFolder,
     onTick: (path: string) => toggleFolderTick(path, siteFolderSelected, setSiteFolderSelected),
     onRows: onSiteRows,
     onFolders: setSiteFolders,
-  }), [siteFolderSelected, toggleFolderTick, onSiteRows]);
+  }), [siteFolderSelected, checkFolder, toggleFolderTick, onSiteRows]);
   // Its "clear" (drill in / out) also drops the folder ticks.
   const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
     setSelectedItems(checked ? new Set(ids) : new Set());
@@ -8611,32 +8637,10 @@ export default function Recovery() {
                               <input
                                 type="checkbox"
                                 className="folder-check"
-                                checked={
-                                  // Either: bulk-selected via this
-                                  // checkbox / via the master select-
-                                  // all (genericFolderSelected flips
-                                  // immediately), OR every item in
-                                  // this folder is currently in
-                                  // selectedItems — so manually
-                                  // ticking each row also lights up
-                                  // the folder. We only trust the
-                                  // derived check when the folder is
-                                  // the active view AND fully loaded
-                                  // (recoveryItems.length ===
-                                  // folder.count) — otherwise an
-                                  // unloaded page might hide unticked
-                                  // items and we'd lie to the user.
-                                  genericFolderSelected.has(folder.path)
-                                  || (
-                                    selectedFolder === folder.path
-                                    && folder.count > 0
-                                    && recoveryItems.length === folder.count
-                                    && recoveryItems.every(i => selectedItems.has(i.id))
-                                  )
-                                }
+                                {...folderCheckbox(archiveSelected ? inactiveFolder : checkFolder(folder.path),
+                                  'Select every item in this folder')}
                                 onClick={(e) => e.stopPropagation()}
                                 onChange={() => handleGenericFolderCheck(folder.path)}
-                                title="Select every item in this folder"
                               />
                             )}
                             <button
@@ -8729,10 +8733,10 @@ export default function Recovery() {
                             <input
                               type="checkbox"
                               className="folder-check"
-                              checked={archiveFolderChecked.has(f.path)}
+                              {...folderCheckbox(archiveSelected ? checkFolder(f.path) : inactiveFolder,
+                                'Select every item in this archive folder')}
                               onClick={(e) => e.stopPropagation()}
                               onChange={() => handleArchiveFolderCheck(f.path)}
-                              title="Select every item in this archive folder"
                             />
                             <button
                               className="folder-name-btn"
@@ -9091,7 +9095,7 @@ export default function Recovery() {
                       allIndeterminate={driveCoverage.partial}
                       onFolderCheck={handleOneDriveFolderCheck}
                       folderBusy={NO_FOLDERS}
-                      folderSelected={oneDriveFolderSelected}
+                      checkFolder={checkFolder}
                       snapshotId={selectedSnapshotId}
                       sort={oneDriveSort}
                       onSortChange={setOneDriveSort}
