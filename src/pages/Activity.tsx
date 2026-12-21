@@ -1,3 +1,4 @@
+import { RecoveryAudit, recoveryActions } from '../components/RecoveryAudit';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { getActivities, downloadActivityCSV, cancelJob, retryIncompleteResources, type ActivityItem as ActivityItemType, type ActivityListParams } from '../services/activity';
@@ -284,6 +285,7 @@ export default function Activity() {
           size: pageSize,
         };
         const response = await getAudits(params);
+        if (gen !== reqGenRef.current) return;
         setAudits(response.items);
         setAuditTotal(response.total);
       } else {
@@ -821,7 +823,9 @@ export default function Activity() {
               <option value="">All Actions</option>
               <option value="BACKUP_COMPLETED">Backup Completed</option>
               <option value="BACKUP_FAILED">Backup Failed</option>
-              <option value="RESTORE_COMPLETED">Restore Completed</option>
+              {Object.entries(recoveryActions).map(([action, label]) => (
+                <option key={action} value={action}>{label}</option>
+              ))}
               <option value="AZURE_DB_DOWNLOAD">Azure database download</option>
               <option value="AZURE_VM_DOWNLOAD">Azure VM download</option>
               <option value="SLA_UPDATED">SLA Updated</option>
@@ -1032,6 +1036,7 @@ export default function Activity() {
                   {selectedAudit.actor_email && ` ${selectedAudit.actor_email}`}
                 </span>
               </div>
+              <RecoveryAudit event={selectedAudit} />
               {selectedAudit.details && (() => {
                 try {
                   const parsed = typeof selectedAudit.details === 'string' ? JSON.parse(selectedAudit.details) : selectedAudit.details;

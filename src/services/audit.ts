@@ -6,6 +6,11 @@ export interface AuditItem {
   actor: string;
   actor_email?: string;
   operation: string;
+  outcome?: string;
+  jobId?: string;
+  snapshotId?: string;
+  recoveryMode?: string;
+  providerMayContinue?: boolean;
   object: string;
   object_type?: string;
   actor_ip?: string;
@@ -77,6 +82,11 @@ function mapAuditEvent(event: any): AuditItem {
     actor: event.actor_type,
     actor_email: event.actor_email,
     operation: event.action,
+    outcome: event.outcome,
+    jobId: event.job_id,
+    snapshotId: event.snapshot_id,
+    recoveryMode: typeof details.azure_restore_mode === 'string' ? details.azure_restore_mode : undefined,
+    providerMayContinue: details.provider_may_continue === true,
     object: event.resource_name || event.resource_type || 'N/A',
     object_type: event.resource_type,
     details: event.details ? JSON.stringify(event.details) : undefined,
