@@ -1,6 +1,4 @@
-// One-off regression test (no unit-test runner in this repo — run via:
-//   node --experimental-transform-types scripts/test-calendar-event-paging.mjs
-// ):
+// Run with npm run test:regressions
 // The Recovery Calendar tab loaded events with ONE
 // listCalendarEvents(snapshotId, 1, 1000) call and ignored totalPages.
 // /calendar dedups + paginates ordered by created_at DESC, so on the real

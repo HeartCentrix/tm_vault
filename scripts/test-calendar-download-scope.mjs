@@ -1,6 +1,4 @@
-// One-off regression test (no unit-test runner in this repo — run via:
-//   node --experimental-transform-types scripts/test-calendar-download-scope.mjs
-// ):
+// Run with npm run test:regressions
 // Loading the FULL calendar event set (the 2026-07-31 truncation fix) made
 // the Calendar tab's Download / Recover auto-seed enumerate every event id
 // into one POST body. The SPA's own nginx (frontend pod, nginx.conf) sets no
