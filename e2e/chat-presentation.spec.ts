@@ -59,7 +59,9 @@ async function fixture(page: Page, { many = false, holdChatA, holdOlder }: { man
         data = { detail: { error: 'AMBIGUOUS_CHAT_PATH' } }; status = 400;
       } else {
         const id = chatId || (many ? 'chat-0' : 'chat-a');
-        data = { content: [{ id: `message-${id}`, snapshotId: snapshot, externalId: `message-${id}`,
+        const older = paged && url.searchParams.get('page') === '2';
+        const messageId = older ? 'older-message' : `message-${id}`;
+        data = { content: [{ id: messageId, snapshotId: snapshot, externalId: messageId,
           itemType: 'TEAMS_CHAT_MESSAGE', name: 'Sender', chatId: id, sender: 'Sender', chatTopic: 'Planning',
           body: `Message from ${id}`, bodyContentType: 'text', folderPath: 'chats/Planning', contentSize: 10,
           metadata: { chatId: id, raw: { body: { content: `Message from ${id}`, contentType: 'text' } } },
@@ -228,3 +230,37 @@ test('a failed folder list can be reloaded without claiming the conversation lis
   await expect(page.locator('.folder-item.has-check')).toHaveCount(2);
   await expect(page.getByText('Could not load conversations.')).toHaveCount(0);
 });
+
+for (const whole of [true, false]) {
+  test(`prepending older messages preserves ${whole ? 'whole thread' : 'individual'} selection and exports exact IDs`, async ({ page }) => {
+    let release!: () => void;
+    const holdOlder = new Promise<void>(resolve => { release = resolve; });
+    const requests = await fixture(page, { holdOlder });
+    const rows = page.locator('.chat-item-row input[type=checkbox]');
+    const header = page.locator('.item-list-header input[type=checkbox]');
+    try {
+      await page.goto(routePath);
+      await expect(page.getByText('Loading older messages…')).toBeVisible();
+      await (whole ? header : rows.first()).check();
+    } finally {
+      release();
+    }
+    await expect(rows).toHaveCount(2);
+    if (whole) {
+      await expect(header).toBeChecked();
+      await expect(page.locator('.item-count')).toContainText('2 selected');
+      await expect(rows.last()).not.toBeChecked();
+    } else {
+      await expect(rows.last()).toBeChecked();
+      await expect(header).toHaveJSProperty('indeterminate', true);
+    }
+    await rows.first().check();
+    const expected = whole ? ['older-message'] : ['message-chat-a', 'older-message'];
+    await expect(page.locator('.chat-item-row input:checked')).toHaveCount(expected.length);
+    await expect(page.locator('.folder-check:checked')).toHaveCount(0);
+    await page.locator('.recovery-toolbar-btn-download').click();
+    const estimate = () => requests.filter(r => r.path.endsWith('/exports/chat/estimate')).at(-1)?.body;
+    await expect.poll(() => estimate()?.itemIds).toEqual(expected);
+    expect(estimate()?.chatId).toBeUndefined();
+  });
+}

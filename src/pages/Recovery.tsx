@@ -6,6 +6,7 @@ import {
   type ContentSnapshotsResponse, type CalendarSelectionScope, type SnapshotItemDetail,
 } from '../services/snapshot';
 import { type RecoveryItem } from '../services/recovery';
+import { pageCoverage, selectLoadedRows } from '../utils/pageSelection';
 import { initialChatSelection } from '../utils/chatSelection';
 import { walkAllPages } from '../utils/folderWalk';
 import { folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
@@ -2998,7 +2999,7 @@ function OneDriveTable({
   items, folders, view, selectedFolder, onOpenFolder,
   selectedItems, onToggleItem, onSelectAll, allChecked, allIndeterminate,
   onFolderCheck, folderBusy, folderSelected,
-  snapshotId, sort, onSortChange, emptyLabel,
+  snapshotId, sort, onSortChange, emptyLabel, selectLabel,
 }: {
   items: RecoveryItem[];
   folders: Array<{ path: string; count: number }>;
@@ -3017,6 +3018,7 @@ function OneDriveTable({
   folderSelected: Set<string>;
   snapshotId: string | null;
   emptyLabel: string;
+  selectLabel: string;
   sort: OneDriveSort;
   onSortChange: (next: OneDriveSort) => void;
 }) {
@@ -3040,7 +3042,7 @@ function OneDriveTable({
             // impossible to clear. See the mail header for the same
             // rule.
             onChange={() => onSelectAll(!(allChecked || allIndeterminate))}
-            aria-label="Select all files on this page"
+            aria-label={selectLabel}
           />
         </div>
         {/* Recent is a fixed most-recently-modified window, so its
@@ -7093,13 +7095,12 @@ export default function Recovery() {
   const [threadChatId, setThreadChatId] = useState<string | null>(null);
   const threadPath = folders.find(folder => folder.chatId === threadChatId)?.path ?? null;
 
-  useEffect(() => {
-    if (!threadChatId) return;
-    setSelectedItems(prev => new Set([...prev].filter(id => {
-      const item = recoveryItems.find(row => row.id === id);
-      return (item?.chatId ?? item?.metadata?.chatId) === threadChatId;
-    })));
-  }, [threadChatId, recoveryItems]);
+  // A conversation is exported by identity OR by explicit message IDs.
+  // Never seed an explicit selection from whichever pages happened to load.
+  function selectThread(id: string | null) {
+    setThreadChatId(id);
+    setSelectedItems(new Set());
+  }
 
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
 
@@ -7782,6 +7783,13 @@ export default function Recovery() {
     ticked: tickedFolders, selectedIds: selectedItems, folderOf: id => idFolderRef.current.get(id),
     excluded: folderExcludedIds, folders: siteFolderSelected.size ? siteFolders : archiveSelected ? archiveFolders : folders,
   });
+  function selectLoaded(checked: boolean) {
+    if (activeContentType === 'chats') setThreadChatId(null);
+    const { ids, exclusions } = selectLoadedRows(recoveryItems, checked, selectedItems, folderExcludedIds, tickedFolders);
+    setSelectedItems(ids);
+    setFolderExcludedIds(exclusions);
+  }
+
   // Lazily loaded pages under a ticked folder show ticked (unless the user unticked the row). The site
   // view's rows are checked against the ticks where it renders them (isCovered).
   useEffect(() => {
@@ -8730,7 +8738,7 @@ export default function Recovery() {
                                 checked={!!folder.chatId && threadChatId === folder.chatId}
                                 disabled={!folder.chatId}
                                 onClick={(e) => e.stopPropagation()}
-                                onChange={(e) => setThreadChatId(e.target.checked ? folder.chatId ?? null : null)}
+                                onChange={(e) => selectThread(e.target.checked ? folder.chatId ?? null : null)}
                                 title="Select this thread for export"
                               />
                             ) : (
@@ -8884,94 +8892,56 @@ export default function Recovery() {
             {/* Middle Panel: Item List */}
             <div className="panel-middle">
               {(() => {
-                // Selection coverage for the header checkbox, shared
-                // by its checked / indeterminate / click-intent
-                // logic so the three can never disagree.
-                const folderTicked = activeContentType !== 'chats'
-                  && !!selectedFolder
-                  && selectedFolder !== 'all'
-                  && genericFolderSelected.has(selectedFolder);
-                // A chat is selected whole (by chatId, like its left-panel box): the loaded page is
-                // only the newest messages, so ids alone would export that page.
-                const chatWhole = activeContentType === 'chats' && !!selectedChatId && threadChatId === selectedChatId;
-                // The open folder sits inside a ticked folder: it is selected whole, however much is loaded.
+                const chat = activeContentType === 'chats';
+                const chatWhole = chat && !!selectedChatId && threadChatId === selectedChatId;
                 const viewFolder = archiveSelected ? archiveFolder : selectedFolder;
-                const covered = chatWhole || (!!viewFolder && viewFolder !== 'all' && isCovered(viewFolder, tickedFolders) && folderExcludedIds.size === 0)
-                  || (itemCount > 0 && selectionScope.count >= itemCount);
+                const namedFolder = !chat && !!viewFolder && viewFolder !== 'all';
+                // A filtered result, legacy chat path, or incomplete folder
+                // list cannot safely stand in for a whole backup.
+                const loadedOnly = !!itemSearch || (chat ? !selectedChatId
+                  : !namedFolder && (archiveSelected || foldersLoading || foldersHasMore || folderLoadFailed));
+                const wholeFolder = namedFolder && isCovered(viewFolder, tickedFolders) && folderExcludedIds.size === 0;
+                const allFolders = !chat && !loadedOnly && !namedFolder && tickedFolders.size > 0
+                  && selectionScope.count === itemCount && folderExcludedIds.size === 0
+                  && folders.every(f => !f.path || isCovered(f.path, tickedFolders));
+                const { checked: covered, partial } = pageCoverage(recoveryItems, selectedItems,
+                  loadedOnly ? recoveryItems.length : itemCount, chatWhole || wholeFolder || allFolders);
+                const actionLabel = loadedOnly ? 'Select loaded items'
+                  : chat ? 'Select entire conversation' : namedFolder ? 'Select entire folder' : 'Select all items';
                 // Of the selection, how much is in the open folder: the rest was picked in other folders.
                 const inView = (id: string) => idFolderRef.current.get(id) === viewFolder;
-                const hereCount = chatWhole || !viewFolder || viewFolder === 'all' ? undefined
+                const hereCount = itemSearch || chatWhole || !viewFolder || viewFolder === 'all' ? undefined
                   : isCovered(viewFolder, tickedFolders) ? itemCount - selectionScope.excludedItemIds.filter(inView).length
                   : [...selectedItems].filter(inView).length;
-                const partial = !covered && (selectedItems.size > 0 || folderTicked);
                 return (
                   <div className="item-list-header">
-                    <label className="select-all-wrap" title="Select all">
+                    <label className="select-all-wrap" title={actionLabel}>
                       <input
                         type="checkbox"
-                        // FULLY checked only when the selection really
-                        // does cover the whole folder.
-                        //
-                        // 2026-08-11 (QA TMV-013): ticking select-all in
-                        // /Deleted Items (2,951 messages) selected the 50
-                        // loaded rows and painted a solid check, so the
-                        // box claimed 2,951 items were selected while the
-                        // counter beside it read "50 / 2951" — and the
-                        // next click is Recover. The folder-walk that
-                        // hydrates the remaining ids is asynchronous and
-                        // can come back empty, so "I ticked the folder"
-                        // is not evidence the ids are in hand: coverage
-                        // is measured against itemCount, and anything
-                        // short of it shows the indeterminate dash.
                         checked={covered}
                         ref={(el) => { if (el) el.indeterminate = partial; }}
-                        aria-label="Select all items on this page"
+                        aria-label={actionLabel}
+                        disabled={itemsLoading || (!recoveryItems.length && !covered)}
                         onChange={() => {
-                          // Intent comes from what the box is SHOWING,
-                          // not from the browser's checked flip. An
-                          // indeterminate box reports checked=true when
-                          // clicked, so a partial selection that never
-                          // reaches full coverage (the folder walk can
-                          // legitimately return zero rows) could only
-                          // ever be re-selected, never cleared. Partial
-                          // or full → clear; empty → select. Clearing is
-                          // also the safe direction to guess wrong in.
                           const want = !(covered || partial);
-                          // (a) Set selectedItems to the visible page
-                          // immediately. Keeps the toolbar count
-                          // showing "(N)" the moment the user clicks
-                          // — same feel as manually ticking each row
-                          // — and doesn't depend on the async
-                          // searchItems walk, which can occasionally
-                          // return zero rows due to backend folderPath
-                          // indexing nuances and would otherwise leave
-                          // the count stuck at 0.
-                          if (activeContentType === 'chats') setThreadChatId(want && selectedChatId ? selectedChatId : null);
-                          if (want) setSelectedItems(new Set(recoveryItems.map(i => i.id)));
-                          else setSelectedItems(new Set());
-
-                          // (b) Sync the left-panel folder checkbox.
-                          // handleGenericFolderCheck flips
-                          // genericFolderSelected immediately AND
-                          // fetches every id under the folder
-                          // (paginated items not yet on screen),
-                          // which then merges into selectedItems.
-                          // Chats use a per-thread (threadPath) model
-                          // and skip this. OneDrive has its own
-                          // panel above with separate handling.
-                          if (activeContentType === 'chats') return;
-                          if (selectedFolder && selectedFolder !== 'all') {
-                            const inSet = genericFolderSelected.has(selectedFolder);
-                            if (want !== inSet) handleGenericFolderCheck(selectedFolder);
-                            return;
-                          }
-                          // "All" view: every folder containing items
-                          // should flip too, so each left-panel folder
-                          // checkbox reflects the master selection.
-                          for (const folder of folders) {
-                            if (!folder.path) continue;
-                            const inSet = genericFolderSelected.has(folder.path);
-                            if (want !== inSet) handleGenericFolderCheck(folder.path);
+                          if (chatWhole || (chat && !loadedOnly)) {
+                            selectThread(want ? selectedChatId : null);
+                          } else if (loadedOnly) {
+                            selectLoaded(want);
+                          } else if (namedFolder) {
+                            if (want !== tickedFolders.has(viewFolder)) {
+                              if (archiveSelected) handleArchiveFolderCheck(viewFolder);
+                              else handleGenericFolderCheck(viewFolder);
+                            } else {
+                              selectLoaded(want);
+                            }
+                          } else {
+                            selectLoaded(want);
+                            for (const folder of folders) {
+                              if (folder.path && want !== genericFolderSelected.has(folder.path)) {
+                                handleGenericFolderCheck(folder.path);
+                              }
+                            }
                           }
                         }}
                       />
@@ -9142,6 +9112,11 @@ export default function Recovery() {
           return renderOneDrivePanel();
         }
         function renderOneDrivePanel() {
+          const loadedOnly = oneDriveView === 'recent' || !!itemSearch;
+          const folder = !selectedFolder || selectedFolder === 'all' ? '/' : selectedFolder;
+          const driveCoverage = pageCoverage(recoveryItems, selectedItems,
+            loadedOnly ? recoveryItems.length : itemCount,
+            !loadedOnly && !folderExcludedIds.size && isCovered(folder, oneDriveFolderSelected));
           function oneDriveCountLabel() {
             if (itemsLoading) return 'Loading…';
             if (oneDriveView === 'recent') {
@@ -9242,41 +9217,12 @@ export default function Recovery() {
                       selectedItems={selectedItems}
                       onToggleItem={toggleSelectItem}
                       onSelectAll={(checked) => {
-                        // Set selectedItems to the visible page
-                        // immediately so the toolbar count
-                        // shows "(N)" right on click — same as
-                        // the manual-select feel — without
-                        // waiting on the async folder-walk
-                        // (which may return 0 due to backend
-                        // folderPath indexing nuances).
-                        if (checked) setSelectedItems(new Set(recoveryItems.map(i => i.id)));
-                        else setSelectedItems(new Set());
-
-                        // Sync the folder bulk-select state.
-                        // handleOneDriveFolderCheck flips
-                        // oneDriveFolderSelected immediately
-                        // (left-panel checkbox flips) AND
-                        // fetches every recursive file id under
-                        // the folder, merging into
-                        // selectedItems. Root / Recent has no
-                        // folder context, so visible-page only.
-                        if (oneDriveView === 'recent') return;
-                        const folder = !selectedFolder || selectedFolder === 'all' ? '/' : selectedFolder;
-                        const inSet = oneDriveFolderSelected.has(folder);
-                        if (checked !== inSet) handleOneDriveFolderCheck(folder);
+                        if (loadedOnly || checked === oneDriveFolderSelected.has(folder)) selectLoaded(checked);
+                        else handleOneDriveFolderCheck(folder);
                       }}
-                      allChecked={
-                        (oneDriveView !== 'recent' && folderExcludedIds.size === 0
-                          && isCovered(!selectedFolder || selectedFolder === 'all' ? '/' : selectedFolder, oneDriveFolderSelected))
-                        || (recoveryItems.length > 0 && recoveryItems.every(i => selectedItems.has(i.id)))
-                      }
-                      // Same honesty rule as the mail header
-                      // (QA TMV-013): a tick over one loaded page
-                      // of a larger folder is a PARTIAL selection.
-                      allIndeterminate={
-                        selectedItems.size > 0
-                        && !(recoveryItems.length > 0 && recoveryItems.every(i => selectedItems.has(i.id)))
-                      }
+                      selectLabel={loadedOnly ? 'Select loaded files' : 'Select entire folder'}
+                      allChecked={driveCoverage.checked}
+                      allIndeterminate={driveCoverage.partial}
                       onFolderCheck={handleOneDriveFolderCheck}
                       folderBusy={NO_FOLDERS}
                       folderSelected={oneDriveFolderSelected}
