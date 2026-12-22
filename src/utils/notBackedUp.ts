@@ -143,7 +143,7 @@ function fileCause(x: FileReason, perPlace: boolean): { cause: Cause; answer?: s
       : ' The site it is in may be locked.';
     cause = { side: 'refused', text: `Microsoft 365 reports the file as locked and refuses to hand it out.${where}`,
       action: (perPlace ? 'The owner or an admin can unlock the file. ' : "An admin can unlock the OneDrive or site, or restore the owner's account or license. ")
-        + 'The file is asked for again the next time this chat is read, for example after a new message.' };
+        + "The file is asked for again when its message is edited, at the chat's weekly check, and in a full backup you request." };
   }
   const inner = [x.code, x.innerCode].filter(Boolean).join(' / ');
   const shown = sided(cause, x.side, x.text, code);

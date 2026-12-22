@@ -21,8 +21,9 @@ describe('chat files', () => {
     expect(g.text).toContain('locked');
     expect(g.text).toContain('personal OneDrive');
     expect(g.action).toContain('unlock');
-    // A settled file is asked for again only when its chat is read again: no promise about the next backup.
-    expect(g.action).toContain('next time this chat is read');
+    // A settled file is not asked for by every backup, and not because of a new message: no promise about the next one.
+    expect(g.action).toContain("asked for again when its message is edited, at the chat's weekly check, and in a full backup you request");
+    expect(g.action).not.toContain('new message');
     expect(g.action).not.toMatch(/next backup/i);
   });
 
