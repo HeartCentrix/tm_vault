@@ -3230,6 +3230,10 @@
   color: var(--tm-text) !important;
   border-color: #524b41 !important;
 }
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-tag.is-owed {
+  background: #78350f !important;
+  color: #fde68a !important;
+}
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-reason.is-partial {
   color: #fbbf24 !important;
 }
@@ -3238,14 +3242,13 @@
 }
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-reason.is-note,
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gaps > summary,
-[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gap-table th {
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-cause-answer {
   color: var(--tm-body) !important;
 }
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gaps {
   color: var(--tm-text) !important;
 }
-[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gap-table th,
-[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gap-table td {
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-cause {
   border-color: var(--tm-border) !important;
 }
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-tree,

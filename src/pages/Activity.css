@@ -980,6 +980,7 @@
 }
 .mini-tag.is-full        { background: #dbeafe; color: #1e40af; }
 .mini-tag.is-incremental { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
+.mini-tag.is-owed        { background: #fef3c7; color: #92400e; }
 
 .mini-reason {
   font-size: 12px;
@@ -992,7 +993,7 @@
 .mini-reason.is-note    { color: #6b7280; }
 .mini-reason-label      { font-weight: 600; }
 
-/* Per-folder / per-chat breakdown behind a Partial or Failed reason. */
+/* What a workload (or, on top, the whole run) did not back up, and why. */
 .mini-gaps {
   padding: 0 0 6px 56px;
   font-size: 12px;
@@ -1006,31 +1007,20 @@
 }
 .mini-gaps > summary:hover { color: #2563eb; text-decoration: underline; }
 .mini-gaps > summary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 2px; }
-.mini-gap-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-top: 6px;
-  font-variant-numeric: tabular-nums;
-}
-.mini-gap-table caption {
-  text-align: left;
-  font-weight: 600;
-  padding-bottom: 2px;
-}
-.mini-gap-table th {
-  text-align: left;
-  font-weight: 500;
-  color: #6b7280;
-}
-.mini-gap-table th,
-.mini-gap-table td {
-  padding: 2px 12px 2px 0;
-  vertical-align: top;
+.mini-causes, .mini-cause ul { list-style: none; margin: 0; padding: 0; }
+.mini-cause {
+  padding: 8px 0;
   border-bottom: 1px solid #f3f4f6;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.mini-gap-table .num { text-align: right; white-space: nowrap; }
-.mini-gap-note { margin: 6px 0 0; overflow-wrap: anywhere; }
+.mini-cause p  { margin: 4px 0 0; }
+.mini-cause ul { margin-top: 4px; padding-left: 12px; }
+.mini-cause-answer { color: #6b7280; }
+.mini-cause .mini-show-more-link { padding-left: 0; }
+.mini-run-causes { margin-bottom: 12px; }
+.mini-run-causes .mini-reason,
+.mini-run-causes .mini-gaps { padding-left: 0; }
 
 .mini-glyph {
   font-size: 13px;
@@ -1095,6 +1085,7 @@
   color: #2563eb;
   text-decoration: underline;
 }
+.mini-show-more-link:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 2px; }
 
 .view-raw-btn-compact {
   margin-top: 8px;

@@ -71,6 +71,54 @@ export interface ChatGaps {
   exportFallbackTotal: number;
 }
 
+/** One cause (and locked place) over the whole backup. */
+export interface ChatExclusionReason {
+  reason: string | null;
+  subReason?: string;
+  httpStatus: number | null;
+  code: string | null;
+  innerCode?: string;
+  host: string | null;
+  /** The locked OneDrive, site or Loop container, its owner, and how often it was asked. */
+  site?: string;
+  owner?: string;
+  files: number;
+  chats: number;
+  firstSeenAt?: string;
+  lastAskedAt?: string;
+  timesAsked?: number;
+  /** The backend's own sentence. */
+  text?: string;
+}
+
+/** Chat files stored without their bytes: why, per chat (at most 50 chats; the count covers all). */
+export interface ChatSourceExclusions {
+  metadataOnlyItems: number;
+  fileBytesCaptured: false;
+  /** At most 50, most files first; absent on backups of older builds. */
+  reasons?: ChatExclusionReason[];
+  reasonsTotal?: number;
+  chats?: {
+    chatId: string;
+    name?: string | null;
+    reasons: { reason: string | null; httpStatus: number | null; code: string | null; host: string | null; count: number }[];
+    /** Up to 5 file names of the chat, not split by reason. */
+    examples: string[];
+  }[];
+  chatsTotal?: number;
+}
+
+/** Folders left out for a recorded cause: `reason` is the backend's own sentence, `missing` an item count. */
+export interface FolderExclusion {
+  kind: string;
+  reason?: string | null;
+  folders: number;
+  httpStatus?: number | null;
+  code?: string | null;
+  missing?: number | null;
+  paths: string[];
+}
+
 export interface BatchChildResource {
   resourceId: string;
   displayName: string;
@@ -99,7 +147,11 @@ export interface BatchChildResource {
   // and chats with their own reason (lists capped server-side; *Total = full length).
   archiveGaps?: ArchiveGaps;
   chatGaps?: ChatGaps;
-  // Mail: attachments given up on, by why (bodies are stored; any status).
+  // Left out for a recorded cause, on COMPLETED runs too (NotBackedUp).
+  chatSourceExclusions?: ChatSourceExclusions;
+  archiveProviderGaps?: FolderExclusion[];
+  mailSourceExclusions?: FolderExclusion[];
+  // Mail: messages whose attachments were given up on, by why (bodies are stored; any status).
   attachmentsSkipped?: Record<string, number>;
   // No earlier settled backup of this resource: everything was read (Full). Set only with a snapshot.
   firstBackup?: boolean;

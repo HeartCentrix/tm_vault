@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { backupTag, runTag, countLabel, bytesLabel, affectedLabel, gapKindLabel, attachmentsSkippedLabel } from './activityLabels';
+import { backupTag, runTag, countLabel, bytesLabel, affectedLabel, gapKindLabel } from './activityLabels';
 
 const fmt = (n: number) => `${n} B`;
 
@@ -109,12 +109,5 @@ describe('partial breakdown labels', () => {
     expect(gapKindLabel('identity_conflict')).toBe('Identity conflict');
     expect(gapKindLabel('no_receipt')).toBe('Not stored');
     expect(gapKindLabel('folder_unreadable', '404')).toBe('HTTP 404');
-  });
-
-  it('totals skipped mail attachments by reason', () => {
-    expect(attachmentsSkippedLabel({ message_gone: 3, attachment_list_empty: 1 }))
-      .toBe('4 attachments skipped (Message gone 3, Attachment list empty 1)');
-    expect(attachmentsSkippedLabel({})).toBeNull();
-    expect(attachmentsSkippedLabel(undefined)).toBeNull();
   });
 });

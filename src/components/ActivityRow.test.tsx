@@ -108,3 +108,12 @@ describe('Activity unavailable attachments', () => {
     expect(render(exportRow)).not.toContain('unavailable attachment');
   });
 });
+
+describe('Activity drilldown by keyboard', () => {
+  it('a row that opens a drilldown takes focus and says so; other rows do not', () => {
+    const html = render({ ...item, batchId: 'b1' });
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(render(item)).not.toContain('tabindex');
+  });
+});

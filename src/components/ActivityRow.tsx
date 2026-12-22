@@ -1,12 +1,14 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { fetchBatchChildren } from '../services/activity';
-import type { ActivityItem, BatchChildResource, BatchChildren, ChatGap } from '../services/activity';
+import type { ActivityItem, BatchChildResource, BatchChildren } from '../services/activity';
 import { shouldShowRetry } from '../utils/retryEligibility';
 import { statusGlyph, rollupParentStatus } from '../utils/activityGlyphs';
 import { copyWorkProgress } from '../utils/copyWorkProgress';
 import { unavailableAttachmentCount, unavailableAttachmentNote } from '../utils/unavailableAttachments';
-import { backupTag, runTag, countLabel, bytesLabel, affectedLabel, gapKindLabel, attachmentsSkippedLabel } from '../utils/activityLabels';
+import { backupTag, runTag, countLabel, bytesLabel, affectedLabel, TYPE_LABEL } from '../utils/activityLabels';
+import { exclusionsOf } from '../utils/notBackedUp';
+import { NotBackedUp, RunExclusions } from './NotBackedUp';
 
 interface Props {
   item: ActivityItem;
@@ -34,36 +36,21 @@ const defaultFmtBytes = (n: number): string => {
   return `${v.toFixed(1)} EiB`;
 };
 
-const TYPE_LABEL: Record<string, string> = {
-  ENTRA_USER:      'User',
-  USER_MAIL:       'Mail',
-  USER_ONEDRIVE:   'OneDrive',
-  USER_CHATS:      'Chats',
-  USER_CALENDAR:   'Calendar',
-  USER_CONTACTS:   'Contacts',
-  USER_ARCHIVE:    'Online Archive',
-  MAILBOX:         'Mailbox',
-  SHARED_MAILBOX:  'Shared Mailbox',
-  ROOM_MAILBOX:    'Room Mailbox',
-  SHAREPOINT_SITE: 'SharePoint',
-};
-
 // statusGlyph / rollupParentStatus live in ../utils/activityGlyphs so
 // the rollup rules are unit-testable.
 
-/** Why a resource ended PARTIAL or FAILED, under its row (TM #35). Text says which, not colour alone. */
 /** Full / Incremental pill; text carries the meaning, colour only groups. */
 function BackupTag({ tag }: { tag: string | null }) {
   if (!tag) return <span />;
   return <span className={`mini-tag ${tag.startsWith('Full') ? 'is-full' : 'is-incremental'}`}>{tag}</span>;
 }
 
-function ResourceReason({ resource }: { resource: BatchChildResource }) {
+/** Under a workload's row: why it ended PARTIAL or FAILED (TM #35), and what it left out, on COMPLETED too. */
+export function ResourceReason({ resource, open }: { resource: BatchChildResource; open?: boolean }) {
   const issue = !!resource.reason && (resource.status === 'PARTIAL' || resource.status === 'FAILED');
-  const skipped = attachmentsSkippedLabel(resource.attachmentsSkipped);
-  if (!issue && !skipped) return null;
   const failed = resource.status === 'FAILED';
   const affected = issue ? affectedLabel(resource) : null;
+  const chats = resource.chatGaps;
   return (
     <>
       {issue && (
@@ -71,86 +58,17 @@ function ResourceReason({ resource }: { resource: BatchChildResource }) {
           <span className="mini-reason-label">{failed ? 'Failed' : 'Partial'}{affected && ` (${affected})`}</span>: {resource.reason}
         </div>
       )}
-      {issue && <GapDetails resource={resource} />}
-      {skipped && <div className="mini-reason is-note">{skipped}</div>}
+      <NotBackedUp groups={exclusionsOf(resource)} status={resource.status} open={open} />
+      {!!chats?.exportFallback.length && (
+        <div className="mini-reason is-note">
+          Read from the user&apos;s Teams export (Microsoft refused the direct read)
+          {chats.exportFallbackTotal > chats.exportFallback.length && ` (showing ${chats.exportFallback.length} of ${chats.exportFallbackTotal.toLocaleString()})`}:{' '}
+          {chats.exportFallback.map((c) => c.name || c.chatId).join(', ')}
+        </div>
+      )}
     </>
   );
 }
-
-const chatLabel = (c: ChatGap) => c.name || c.chatId;
-const pathLabel = (p: string) => p || '(root)';
-const shown = (rows: unknown[], total: number) => (total > rows.length ? ` (showing ${rows.length} of ${total.toLocaleString()})` : '');
-
-/** Per-folder and per-chat breakdown behind a Partial/Failed reason (TM: a reason per chat and per folder). */
-function GapDetails({ resource }: { resource: BatchChildResource }) {
-  const archive = resource.archiveGaps;
-  const chats = resource.chatGaps;
-  if (!archive && !chats) return null;
-  return (
-    <details className="mini-gaps">
-      <summary>Show details</summary>
-      {!!archive?.items.length && (
-        <table className="mini-gap-table">
-          <caption>Items not backed up</caption>
-          <thead><tr><th scope="col">Reason</th><th scope="col" className="num">Items</th><th scope="col">Top folders</th></tr></thead>
-          <tbody>
-            {archive.items.map((g) => (
-              <tr key={g.kind}>
-                <td title={g.kind}>{gapKindLabel(g.kind)}</td>
-                <td className="num">{g.count.toLocaleString()}</td>
-                <td>{g.top_paths.map((p) => `${pathLabel(p.path)} (${p.count.toLocaleString()})`).join(', ') || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {!!archive?.folders.length && (
-        <table className="mini-gap-table">
-          <caption>Folders not fully read</caption>
-          <thead><tr><th scope="col">Reason</th><th scope="col" className="num">Folders</th><th scope="col">Examples</th></tr></thead>
-          <tbody>
-            {archive.folders.map((g) => (
-              <tr key={`${g.kind}-${g.status ?? ''}`}>
-                <td title={g.kind}>{gapKindLabel(g.kind, g.status)}</td>
-                <td className="num">{g.count.toLocaleString()}</td>
-                <td>{g.paths.map(pathLabel).join(', ') || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {!!chats?.incomplete.length && (
-        <table className="mini-gap-table">
-          <caption>Incomplete chats{shown(chats.incomplete, chats.incompleteTotal)}</caption>
-          <thead><tr><th scope="col">Chat</th><th scope="col">Reason</th></tr></thead>
-          <tbody>
-            {chats.incomplete.map((c) => (
-              <tr key={c.chatId}><td title={c.chatId}>{chatLabel(c)}</td><td>{c.reason || '—'}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {!!chats?.inaccessible.length && (
-        <table className="mini-gap-table">
-          <caption>Chats Microsoft refused, not in the backup{shown(chats.inaccessible, chats.inaccessibleTotal)}</caption>
-          <thead><tr><th scope="col">Chat</th><th scope="col">Reason</th></tr></thead>
-          <tbody>
-            {chats.inaccessible.map((c) => (
-              <tr key={c.chatId}><td title={c.chatId}>{chatLabel(c)}</td><td>{c.reason || '—'}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {!!chats?.exportFallback.length && (
-        <p className="mini-gap-note">
-          Read from the user&apos;s Teams export (Microsoft refused the direct read){shown(chats.exportFallback, chats.exportFallbackTotal)}:{' '}
-          {chats.exportFallback.map(chatLabel).join(', ')}
-        </p>
-      )}
-    </details>
-  );
-}
-
 
 const LEAF_PAGE_SIZE = 50;
 
@@ -193,8 +111,10 @@ export function ActivityRow({
     }
   };
 
+  const rowRef = useRef<HTMLTableRowElement>(null);
   const closeModal = () => {
     setOpen(false);
+    rowRef.current?.focus();
     setVisibleCount(LEAF_PAGE_SIZE);  // reset paging on close
   };
 
@@ -248,12 +168,16 @@ export function ActivityRow({
   const unavailableNote = displayStatus === 'Done' ? unavailableAttachmentNote(unavailableAttachmentCount(item)) : null;
 
   const rowClickProps = canOpen
-    ? { onClick: openModal, style: { cursor: 'pointer' as const } }
+    ? {
+        onClick: openModal, style: { cursor: 'pointer' as const }, tabIndex: 0, 'aria-haspopup': 'dialog' as const,
+        // Only the row's own Enter: its Retry / Cancel buttons handle theirs.
+        onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) void openModal(); },
+      }
     : {};
 
   return (
     <>
-      <tr {...rowClickProps}>
+      <tr ref={rowRef} {...rowClickProps}>
         <td>{formatDate(item.start_time)}</td>
         <td><span className="operation-badge">{item.operation}</span></td>
         <td className="object-cell">{item.object}</td>
@@ -349,10 +273,10 @@ export function ActivityRow({
       </tr>
 
       {open && createPortal(
-        <div className="modal-overlay" onClick={closeModal}>
-          <div className="audit-modal-compact mini-modal" onClick={(e) => e.stopPropagation()}>
-            <button className="modal-close-x" onClick={closeModal}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <div className="modal-overlay" onClick={closeModal} onKeyDown={(e) => { if (e.key === 'Escape') closeModal(); }}>
+          <div className="audit-modal-compact mini-modal" role="dialog" aria-modal="true" tabIndex={-1} aria-label={`${item.operation} ${item.object}`} onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="modal-close-x" aria-label="Close" autoFocus onClick={closeModal}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
@@ -394,8 +318,10 @@ export function ActivityRow({
                 const groups = children.resources;
                 const visibleGroups = groups.slice(0, visibleCount);
                 const remaining = groups.length - visibleGroups.length;
+                const single = groups.length === 1;
                 return (
                   <div className="mini-tree">
+                    <RunExclusions resources={groups} />
                     {visibleGroups.map((parent) => {
                       const kids = parent.children ?? [];
                       const pGlyph = statusGlyph(
@@ -429,7 +355,7 @@ export function ActivityRow({
                                   {bytesLabel(child, fmtBytes)}
                                 </span>
                               </div>
-                              <ResourceReason resource={child} />
+                              <ResourceReason resource={child} open={single} />
                               </Fragment>
                             );
                           })}
@@ -452,7 +378,7 @@ export function ActivityRow({
                               </span>
                             </div>
                           )}
-                          {kids.length === 0 && <ResourceReason resource={parent} />}
+                          {kids.length === 0 && <ResourceReason resource={parent} open={single} />}
                         </div>
                       );
                     })}
