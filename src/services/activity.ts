@@ -50,7 +50,10 @@ export interface ActivityItem {
   bytesExpected?: number | null;
   copy_work?: CopyWorkSummary | null;
   provider_work?: ProviderWorkSummary | null;
-  /** BACKUP rows: how much the run left out per side, and the sentence for it. */
+  /** BACKUP rows: the drilldown lists something (kept links count too); of any build. exclusionCount: backups, not files. */
+  hasExclusions?: boolean;
+  exclusionCount?: number;
+  /** How much the run left out per side, and the sentence for it; only runs settled by a build that classifies. */
   exclusionSides?: Partial<Record<ExclusionSide, number>>;
   exclusionSummary?: string | null;
   /** EXPORT rows: chat attachments not captured at backup time (absent = 0). */
@@ -62,7 +65,7 @@ export interface ArchiveGaps {
   folders: { kind: string; status: string | null; count: number; paths: string[]; side?: ExclusionSide }[];
 }
 
-export interface ChatGap { chatId: string; name?: string | null; reason?: string | null; side?: ExclusionSide }
+export interface ChatGap { chatId: string; name?: string | null; reason?: string | null; side?: ExclusionSide; text?: string }
 
 export interface ChatGaps {
   incompleteCount: number;

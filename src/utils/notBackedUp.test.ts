@@ -56,6 +56,12 @@ describe('chat files', () => {
     expect(g.text).toContain(words);
   });
 
+  it('Loop: says what Microsoft requires, promises no later backup', () => {
+    const [g] = exclusionsOf(chatFile('loop_component', 403, 'accessDenied'));
+    expect(g.text).toContain('guest access');
+    expect(`${g.text} ${g.action ?? ''}`).not.toMatch(/next backup|picks/i);
+  });
+
   it('an unknown reason is shown raw with its status and code, and blames nobody', () => {
     expect(exclusionsOf(chatFile('brand_new_reason', 418, 'teapot'))).toMatchObject([
       { side: 'unknown', text: 'brand_new_reason', answer: 'Answer received: HTTP 418 (teapot)', count: 1 }]);
@@ -348,11 +354,10 @@ describe('the other rows a backup records', () => {
 });
 
 describe('a chat not read completely, when the backend says whose side', () => {
-  it.each([['microsoft', 'refused'], ['tenant', 'tenant'], ['backup', 'owed']])('%s', (side, label) => {
+  it.each([['microsoft', 'refused'], ['tenant', 'tenant'], ['backup', 'owed'], ['unclassified', 'unknown']])('%s: its sentence, the raw reason stays as detail', (side, label) => {
     const [g] = exclusionsOf(row({ status: 'PARTIAL', chatGaps: { incompleteCount: 1, incompleteTotal: 1, incomplete: [
-      { chatId: 'c1', name: 'A', side, reason: 'attachments unresolved: 1 (423 notAllowed)' }], inaccessible: [], inaccessibleTotal: 0, exportFallback: [], exportFallbackTotal: 0 } }));
-    expect(g).toMatchObject({ side: label, unit: 'chat', count: 1, examples: ['Chat “A”: attachments unresolved: 1 (423 notAllowed)'] });
-    if (side === 'backup') expect(g.text).not.toMatch(/microsoft/i);
+      { chatId: 'c1', name: 'A', side, text: 'Backend sentence.', reason: 'attachments unresolved: 1 (423 notAllowed)' }], inaccessible: [], inaccessibleTotal: 0, exportFallback: [], exportFallbackTotal: 0 } }));
+    expect(g).toMatchObject({ side: label, unit: 'chat', count: 1, text: 'Backend sentence.', examples: ['Chat “A”: attachments unresolved: 1 (423 notAllowed)'] });
   });
 });
 
@@ -370,9 +375,9 @@ describe('sides on the parts of an unfinished backup', () => {
     expect(collectExclusions([user])).toMatchObject([{ side: 'refused' }]);
   });
 
-  it('mail folders not read: messages, with the folders as examples', () => {
-    expect(exclusionsOf(row({ status: 'PARTIAL', mailFolderGaps: [noted('mail_folder_not_read', 120, 'backup', { paths: ['/Inbox'] })] })))
-      .toMatchObject([{ side: 'owed', count: 120, unit: 'message', examples: ['/Inbox'], unnamed: 0, text: 'Backend sentence.' }]);
+  it('mail folders not read are counted as folders', () => {
+    expect(exclusionsOf(row({ status: 'PARTIAL', mailFolderGaps: [noted('mail_folder_not_read', 3, 'backup', { missing: null, paths: ['/Inbox'] })] })))
+      .toMatchObject([{ side: 'owed', count: 3, unit: 'folder', examples: ['/Inbox'], unnamed: 2, text: 'Backend sentence.' }]);
   });
 
   it('skipped mail attachments are listed once, from the rows with sides', () => {

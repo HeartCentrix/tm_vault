@@ -90,7 +90,9 @@ export function ActivityRow({
   const copyProgress = copyWorkProgress(item);
   const displayStatus = copyProgress.status;
   const statusLabel = runStatusLabel(displayStatus, item.exclusionSides);
-  const leftOut = displayStatus !== 'In Progress' && hasLeftOut(item.exclusionSides) && item.exclusionSummary;
+  const leftOut = displayStatus === 'In Progress' ? null
+    : hasLeftOut(item.exclusionSides) ? item.exclusionSummary
+    : item.hasExclusions && !item.exclusionSides ? 'Something was left out or kept only as a link. Open the run to see what.' : null;
   const progressPct = copyProgress.pending && displayedProgressPct != null
     ? Math.min(displayedProgressPct, 99) : displayedProgressPct;
 

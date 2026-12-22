@@ -140,10 +140,18 @@ describe('a run that left something out', () => {
     expect(render({ ...run, ...left, status: 'In Progress' })).not.toContain('Not in this backup');
   });
 
+  it('a run of an older build only knows that there is something: the row says where to look, and blames nobody', () => {
+    const html = render({ ...run, hasExclusions: true, exclusionCount: 2 });
+    expect(html).toContain('Something was left out or kept only as a link. Open the run to see what.');
+    expect(html).toContain('data-status="Done"');   // not known to be missing: may be kept links only
+    expect(render({ ...run, ...left, hasExclusions: true })).not.toContain('Open the run');
+    expect(render({ ...run, status: 'In Progress', hasExclusions: true })).not.toContain('Open the run');
+  });
+
   it('is as before when nothing is missing: kept links only, nothing at all, or an older backend', () => {
     const before = render(run);
     expect(before).toContain('data-status="Done"');
-    expect(render({ ...run, exclusionSides: { none: 24 }, exclusionSummary: 'Nothing failed; 24 noted that hold nothing to back up.' })).toBe(before);
+    expect(render({ ...run, hasExclusions: true, exclusionSides: { none: 24 }, exclusionSummary: 'Nothing failed; 24 noted that hold nothing to back up.' })).toBe(before);
     expect(render({ ...run, exclusionSides: {}, exclusionSummary: null })).toBe(before);
   });
 });

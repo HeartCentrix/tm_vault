@@ -65,8 +65,8 @@ const CAUSES: Record<string, Cause> = {
   sharepoint_page: { side: 'link', text: `The link opens a SharePoint page, not a file. ${LINK_KEPT}` },
   sharepoint_list: { side: 'link', text: `The link opens a SharePoint list, not a file. ${LINK_KEPT}` },
   sharepoint_site: { side: 'link', text: `The link opens a SharePoint site, not a file. ${LINK_KEPT}` },
-  loop_component: { side: 'tenant', text: 'This is a Loop component. The backup app has no access to the Loop workspace it is in.',
-    action: `An admin can give the backup app access to Loop containers. ${THEN_NEXT}` },
+  // No advice: reading Loop after a grant is not built (tm-page-links contract).
+  loop_component: { side: 'tenant', text: 'This is a Loop component, stored in a Loop workspace. Microsoft lets no app read it until a tenant administrator grants the app guest access to Loop containers.' },
   // reason, or reason_subReason
   onedrive_locked: { side: 'tenant', text: LOCKED_DRIVE, action: `An admin can unlock the OneDrive. ${THEN_NEXT}` },
   onedrive_owner_left: { side: 'tenant', text: LOCKED_DRIVE, action: `An admin can unlock the OneDrive. ${THEN_NEXT}` },
@@ -217,15 +217,15 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
     const names = [...f.paths.map((p) => p || '(root)'), ...(f.examples ?? [])];
     add(cause, count, unit, {
       answer: answerOf(cause.side, f.httpStatus ?? status, [f.code, f.innerCode].filter(Boolean).join(' / '), cause !== own && !f.side && cause.text !== f.kind && f.kind),
-      // The paths of items and mails are their folders, not their names.
-      items: items || undefined, examples: names, unnamed: names.length && unit !== 'item' && unit !== 'message' ? Math.max(0, count - names.length) : 0 });
+      // An item's paths are its folders, not its name.
+      items: items || undefined, examples: names, unnamed: names.length && unit !== 'item' ? Math.max(0, count - names.length) : 0 });
   };
   for (const f of [...(r.archiveProviderGaps ?? []), ...(r.mailSourceExclusions ?? [])]) noted('folder', f.folders, f, f.missing);
   r.archiveItemErrors?.forEach((f) => noted('item', f.count, f));
   r.attachmentLinks?.forEach((f) => noted('attachment', f.count, f));
   r.groupPostAttachments?.forEach((f) => noted(f.kind === 'group_attachments_left' ? 'conversation' : 'attachment', f.count, f));
   r.noMailbox?.forEach((f) => noted('mailbox', f.count, f));
-  r.mailFolderGaps?.forEach((f) => noted('message', f.count, f));
+  r.mailFolderGaps?.forEach((f) => noted('folder', f.count, f, f.missing));
   r.attachmentsSkippedReasons?.forEach((f) => noted('message', f.count, f));
 
   for (const [code, count] of Object.entries(r.attachmentsSkippedReasons ? {} : r.attachmentsSkipped ?? {})) {
@@ -250,10 +250,9 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
   if (gaps) {
     // The backend's reason lists the open files' answers, e.g. "attachments unresolved: 2 (423 notAllowed ×2)".
     const causeOf = (c: ChatGap): Cause => {
-      if (c.side === 'microsoft') return { side: 'refused', text: 'Microsoft refused files in the chat. The backup keeps asking; when the answer stays the same for about two days, the files are listed as refused.' };
-      if (c.side === 'tenant') return { side: 'tenant', text: 'Files in the chat need a setting in your Microsoft 365 tenant.' };
-      if (!c.side && /\b423\b/.test(c.reason ?? '')) return { side: 'owed', text: 'Microsoft 365 reports files in the chat as locked. The backup keeps asking; when the answer stays the same for about two days, the files are listed as refused by Microsoft.' };
-      return { ...NOT_READ, side: sideOr(c.side, 'owed') };
+      if (c.side) return { side: sideOr(c.side, 'owed'), text: c.text || NOT_READ.text };
+      if (/\b423\b/.test(c.reason ?? '')) return { side: 'owed', text: 'Microsoft 365 reports files in the chat as locked. The backup keeps asking; when the answer stays the same for about two days, the files are listed as refused by Microsoft.' };
+      return NOT_READ;
     };
     for (const c of gaps.incomplete) add(causeOf(c), 1, 'chat', { examples: [withReason(c)] });
     const unnamed = Math.max(gaps.incompleteCount, gaps.incompleteTotal) - gaps.incomplete.length;
