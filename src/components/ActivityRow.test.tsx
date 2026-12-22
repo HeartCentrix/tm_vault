@@ -117,3 +117,33 @@ describe('Activity drilldown by keyboard', () => {
     expect(render(item)).not.toContain('tabindex');
   });
 });
+
+describe('a run that left something out', () => {
+  const run: ActivityItem = { ...item, batchId: 'b1', details: '1.2 GB backed up' };
+  const sentence = 'Not in this backup: 3 refused or limited by Microsoft. Most: 3 files Microsoft refused on every backup.';
+  const left = { exclusionSides: { microsoft: 3, none: 24 }, exclusionSummary: sentence };
+
+  it('does not read plain Done, and says how much and whose side in words', () => {
+    const html = render({ ...run, ...left });
+    expect(html).toContain('data-status="Completed with exclusions"');
+    expect(html).not.toContain('Done');
+    expect(html).toContain('1.2 GB backed up');
+    expect(html).toContain(sentence);
+  });
+
+  it('Partial and Failed stay what they are and say it too; a running one says nothing yet', () => {
+    for (const status of ['Partial', 'Failed'] as const) {
+      const html = render({ ...run, ...left, status });
+      expect(html).toContain(`data-status="${status}"`);
+      expect(html).toContain(sentence);
+    }
+    expect(render({ ...run, ...left, status: 'In Progress' })).not.toContain('Not in this backup');
+  });
+
+  it('is as before when nothing is missing: kept links only, nothing at all, or an older backend', () => {
+    const before = render(run);
+    expect(before).toContain('data-status="Done"');
+    expect(render({ ...run, exclusionSides: { none: 24 }, exclusionSummary: 'Nothing failed; 24 noted that hold nothing to back up.' })).toBe(before);
+    expect(render({ ...run, exclusionSides: {}, exclusionSummary: null })).toBe(before);
+  });
+});

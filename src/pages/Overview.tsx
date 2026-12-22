@@ -14,6 +14,7 @@ import './Overview.css';
 import { BackupSizeFreshness, sizeHeadline, sizeNeedsRefresh, type ProtectedSizeStats } from '../components/BackupSizeFreshness';
 import { API } from '../config/api';
 import { formatNumber } from '../utils/display';
+import { runStatusLabel } from '../utils/notBackedUp';
 import { getActivities, type ActivityItem as ActivityRow } from '../services/activity';
 import { triggerDatasourceBackup } from '../services/resource';
 
@@ -901,7 +902,7 @@ export default function Overview() {
                       activity.status === 'Canceled' ? 'failed' : 'failed'
                     }`}>
                       {activity.status === 'In Progress' && <span className="spinner-small" />}
-                      {activity.status}
+                      {runStatusLabel(activity.status, activity.exclusionSides)}
                     </span>
                   </td>
                 </tr>

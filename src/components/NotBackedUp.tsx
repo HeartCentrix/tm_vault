@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { BatchChildResource } from '../services/activity';
 import { rollupParentStatus } from '../utils/activityGlyphs';
-import { collectExclusions, SIDE_LABEL, statusLine, totalsLabel, type Exclusion } from '../utils/notBackedUp';
+import { collectExclusions, leftOut, SIDE_LABEL, statusLine, totalsLabel, type Exclusion } from '../utils/notBackedUp';
 import { plural } from '../utils/activityLabels';
 
 const FIRST = 3;
@@ -15,7 +15,7 @@ function Cause({ group: g }: { group: Exclusion }) {
   const more = left > PAGE ? `Show ${PAGE} more` : left > 0 ? `Show all ${total.toLocaleString()}` : 'Show fewer';
   return (
     <li className="mini-cause">
-      <span className={`mini-tag ${g.side === 'owed' ? 'is-owed' : 'is-incremental'}`}>{SIDE_LABEL[g.side]}</span>{' '}
+      {leftOut([g]).length > 0 && <><span className={`mini-tag ${g.side === 'owed' ? 'is-owed' : 'is-incremental'}`}>{SIDE_LABEL[g.side]}</span>{' '}</>}
       <strong>{plural(g.count, g.unit)}{g.items ? `, ${plural(g.items, 'item')}` : ''}</strong>
       <p>{g.text}</p>
       {g.action && <p><strong>What you can do:</strong> {g.action}</p>}
@@ -33,18 +33,27 @@ function Cause({ group: g }: { group: Exclusion }) {
   );
 }
 
-/** What a run or one workload did not back up, and why. Nothing left out: nothing shown. */
-export function NotBackedUp({ groups, status, open }: { groups: Exclusion[]; status?: string; open?: boolean }) {
+function CauseList({ title, groups, open }: { title: string; groups: Exclusion[]; open?: boolean }) {
   if (!groups.length) return null;
   return (
+    <details className="mini-gaps" open={open}>
+      <summary>{title}: {totalsLabel(groups)}</summary>
+      <ul className="mini-causes">
+        {groups.map((g) => <Cause key={[g.side, g.text, g.answer, g.unit].join('|')} group={g} />)}
+      </ul>
+    </details>
+  );
+}
+
+/** What a run or one workload did not back up, and why; then, apart and without blame, what was never a file or is gone. */
+export function NotBackedUp({ groups, status, open }: { groups: Exclusion[]; status?: string; open?: boolean }) {
+  const missing = leftOut(groups);
+  return (
     <>
-      <div className="mini-reason is-note">{statusLine(status)}</div>
-      <details className="mini-gaps" open={open}>
-        <summary>Not backed up, and why: {totalsLabel(groups)}</summary>
-        <ul className="mini-causes">
-          {groups.map((g) => <Cause key={[g.side, g.text, g.answer, g.unit].join('|')} group={g} />)}
-        </ul>
-      </details>
+      {missing.length > 0 && <div className="mini-reason is-note">{statusLine(status)}</div>}
+      <CauseList title="Not backed up, and why" groups={missing} open={open} />
+      <CauseList title={SIDE_LABEL.link} groups={groups.filter((g) => g.side === 'link')} open={open} />
+      <CauseList title={SIDE_LABEL.none} groups={groups.filter((g) => g.side === 'none')} open={open} />
     </>
   );
 }

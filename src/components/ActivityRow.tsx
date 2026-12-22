@@ -7,7 +7,7 @@ import { statusGlyph, rollupParentStatus } from '../utils/activityGlyphs';
 import { copyWorkProgress } from '../utils/copyWorkProgress';
 import { unavailableAttachmentCount, unavailableAttachmentNote } from '../utils/unavailableAttachments';
 import { backupTag, runTag, countLabel, bytesLabel, affectedLabel, TYPE_LABEL } from '../utils/activityLabels';
-import { exclusionsOf } from '../utils/notBackedUp';
+import { exclusionsOf, hasLeftOut, runStatusLabel } from '../utils/notBackedUp';
 import { NotBackedUp, RunExclusions } from './NotBackedUp';
 
 interface Props {
@@ -89,6 +89,8 @@ export function ActivityRow({
   const [visibleCount, setVisibleCount] = useState(LEAF_PAGE_SIZE);
   const copyProgress = copyWorkProgress(item);
   const displayStatus = copyProgress.status;
+  const statusLabel = runStatusLabel(displayStatus, item.exclusionSides);
+  const leftOut = displayStatus !== 'In Progress' && hasLeftOut(item.exclusionSides) && item.exclusionSummary;
   const progressPct = copyProgress.pending && displayedProgressPct != null
     ? Math.min(displayedProgressPct, 99) : displayedProgressPct;
 
@@ -183,7 +185,7 @@ export function ActivityRow({
         <td className="object-cell">{item.object}</td>
         <td>
           <span className="status-cell">
-            {renderStatusIcon(displayStatus, item.id, item.jobIds)}
+            {renderStatusIcon(statusLabel, item.id, item.jobIds)}
             {/* Retry re-runs ONLY the resources that did not complete.
                 Hidden on a clean run and while the run is still going —
                 see shouldShowRetry. It does not mutate this row: the
@@ -215,6 +217,7 @@ export function ActivityRow({
         <td className="details-cell">
           <div className="activity-row-details">
             <span>{copyProgress.message || item.details || '—'}{copyProgress.records && ` · ${copyProgress.records}`}</span>
+            {leftOut && <span>{leftOut}</span>}
             {hasWarnings && (
               <span
                 className="activity-row-warning-chip"
@@ -287,7 +290,7 @@ export function ActivityRow({
                 <span className="mini-operation">{item.operation}</span>
                 <span className="mini-sep">·</span>
                 <span className={`mini-status ${statusGlyph(displayStatus === 'In Progress' ? 'IN_PROGRESS' : displayStatus === 'Done' ? 'COMPLETED' : displayStatus === 'Failed' ? 'FAILED' : displayStatus === 'Partial' ? 'PARTIAL' : displayStatus === 'Expired' ? 'EXPIRED' : 'PENDING').cls}`}>
-                  {displayStatus}
+                  {statusLabel}
                 </span>
                 {displayStatus === 'In Progress' && (
                   <>

@@ -39,6 +39,30 @@ describe('NotBackedUp', () => {
   });
 });
 
+describe('links kept, not files', () => {
+  const link: Exclusion = { ...group, side: 'link', text: 'The link opens a SharePoint page, not a file.', action: undefined, count: 4, unit: 'link' };
+
+  it('stand under their own neutral heading, after what is missing', () => {
+    const html = render([group, link]);
+    expect(html).toContain('Not backed up, and why: 1 file<');
+    expect(html.indexOf('Links kept, not files: 4 links')).toBeGreaterThan(html.indexOf('Unlock it.'));
+  });
+
+  it('alone they are no exclusion: no failure heading, no failure label', () => {
+    const html = render([link]);
+    expect(html).toContain('Links kept, not files: 4 links');
+    expect(html).not.toMatch(/Not backed up|exclusions|refused|Cause not/);
+  });
+});
+
+describe('nothing to back up', () => {
+  it('deleted files and the like have their own neutral heading', () => {
+    const html = render([{ ...group, side: 'none', text: 'Microsoft 365 found no file at this link.', action: undefined, count: 2 }]);
+    expect(html).toContain('Nothing to back up: 2 files');
+    expect(html).not.toMatch(/Not backed up|exclusions|refused/);
+  });
+});
+
 describe('a workload row', () => {
   const row: BatchChildResource = { resourceId: 'r', displayName: 'Chats', type: 'USER_CHATS', tier: 2, status: 'COMPLETED' };
   const excluded = { chatSourceExclusions: { metadataOnlyItems: 1, fileBytesCaptured: false as const, chatsTotal: 1, chats: [{

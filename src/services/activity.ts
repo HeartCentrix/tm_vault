@@ -50,16 +50,19 @@ export interface ActivityItem {
   bytesExpected?: number | null;
   copy_work?: CopyWorkSummary | null;
   provider_work?: ProviderWorkSummary | null;
+  /** BACKUP rows: how much the run left out per side, and the sentence for it. */
+  exclusionSides?: Partial<Record<ExclusionSide, number>>;
+  exclusionSummary?: string | null;
   /** EXPORT rows: chat attachments not captured at backup time (absent = 0). */
   unavailable_attachment_count?: number;
 }
 
 export interface ArchiveGaps {
-  items: { kind: string; count: number; top_paths: { path: string; count: number }[] }[];
-  folders: { kind: string; status: string | null; count: number; paths: string[] }[];
+  items: { kind: string; count: number; top_paths: { path: string; count: number }[]; side?: ExclusionSide }[];
+  folders: { kind: string; status: string | null; count: number; paths: string[]; side?: ExclusionSide }[];
 }
 
-export interface ChatGap { chatId: string; name?: string | null; reason?: string | null }
+export interface ChatGap { chatId: string; name?: string | null; reason?: string | null; side?: ExclusionSide }
 
 export interface ChatGaps {
   incompleteCount: number;
@@ -69,7 +72,13 @@ export interface ChatGaps {
   inaccessibleTotal: number;
   exportFallback: ChatGap[];
   exportFallbackTotal: number;
+  /** Chats hosted by another organization (first 50). */
+  externalTenant?: ChatGap[];
+  externalTenantTotal?: number;
 }
+
+/** Whose side a cause is on, as the backend proved it; absent on backups of older builds. none: nothing is missing. */
+export type ExclusionSide = 'microsoft' | 'tenant' | 'backup' | 'none' | 'unclassified' | (string & {});
 
 /** One cause (and locked place) over the whole backup. */
 export interface ChatExclusionReason {
@@ -89,6 +98,9 @@ export interface ChatExclusionReason {
   timesAsked?: number;
   /** The backend's own sentence. */
   text?: string;
+  side?: ExclusionSide;
+  /** The first chats with this cause, and the names of its files. */
+  examples?: { chatId: string; name?: string | null; count: number; files: string[] }[];
 }
 
 /** Chat files stored without their bytes: why, per chat (at most 50 chats; the count covers all). */
@@ -112,11 +124,19 @@ export interface ChatSourceExclusions {
 export interface FolderExclusion {
   kind: string;
   reason?: string | null;
+  side?: ExclusionSide;
   folders: number;
   httpStatus?: number | null;
   code?: string | null;
   missing?: number | null;
   paths: string[];
+}
+
+/** A counted row of what a run recorded, with the backend's sentence (`reason`). */
+export interface NotedExclusion extends Omit<FolderExclusion, 'folders'> {
+  count: number;
+  innerCode?: string | null;
+  examples: string[];
 }
 
 export interface BatchChildResource {
@@ -151,8 +171,16 @@ export interface BatchChildResource {
   chatSourceExclusions?: ChatSourceExclusions;
   archiveProviderGaps?: FolderExclusion[];
   mailSourceExclusions?: FolderExclusion[];
+  archiveItemErrors?: NotedExclusion[];
+  attachmentLinks?: NotedExclusion[];
+  groupPostAttachments?: NotedExclusion[];
+  noMailbox?: NotedExclusion[];
   // Mail: messages whose attachments were given up on, by why (bodies are stored; any status).
   attachmentsSkipped?: Record<string, number>;
+  // The same with sides; newer backends only.
+  attachmentsSkippedReasons?: NotedExclusion[];
+  // Mail folders not read completely.
+  mailFolderGaps?: NotedExclusion[];
   // No earlier settled backup of this resource: everything was read (Full). Set only with a snapshot.
   firstBackup?: boolean;
   // USER_CHATS: the worker finished listing the user's chats.

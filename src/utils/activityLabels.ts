@@ -65,7 +65,7 @@ export function bytesLabel(r: Row, fmt: (n: number) => string): string {
 }
 
 const n = (v: number) => v.toLocaleString();
-export const plural = (v: number, word: string) => `${n(v)} ${word}${v === 1 ? '' : 's'}`;
+export const plural = (v: number, word: string) => `${n(v)} ${word}${v === 1 ? '' : word.endsWith('x') ? 'es' : 's'}`;
 
 /** How many items/folders/chats a PARTIAL or FAILED row left out, for next to its label. */
 export function affectedLabel(r: Row): string | null {

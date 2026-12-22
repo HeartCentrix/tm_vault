@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collectExclusions, exclusionsOf, statusLine, totalsLabel } from './notBackedUp';
+import { collectExclusions, exclusionsOf, leftOut, statusLine, totalsLabel } from './notBackedUp';
 import type { BatchChildResource, ChatExclusionReason } from '../services/activity';
 
 const row = (over: Partial<BatchChildResource>): BatchChildResource =>
@@ -36,19 +36,19 @@ describe('chat files', () => {
   });
 
   it.each([
-    ['external_reference', 'elsewhere', 'web page'],
-    ['external_tenant', 'elsewhere', 'another organization'],
-    ['sharepoint_page', 'elsewhere', 'SharePoint page'],
-    ['sharepoint_list', 'elsewhere', 'SharePoint list'],
-    ['sharepoint_site', 'elsewhere', 'SharePoint site'],
+    ['external_reference', 'link', 'web page'],
+    ['external_tenant', 'none', 'another organization'],
+    ['sharepoint_page', 'link', 'SharePoint page'],
+    ['sharepoint_list', 'link', 'SharePoint list'],
+    ['sharepoint_site', 'link', 'SharePoint site'],
     ['malware', 'refused', 'malware'],
     ['app_content_denied', 'refused', 'denied the download'],
     ['loop_component', 'tenant', 'Loop component'],
     ['onedrive_locked', 'tenant', 'OneDrive that Microsoft 365 has locked'],
     ['site_locked', 'tenant', 'SharePoint site that Microsoft 365 has locked'],
     ['repeated_refusal', 'refused', 'at least two days'],
-    ['not_found', 'absent', 'no file at this link'],
-    ['not_listed', 'absent', 'not in the folder'],
+    ['not_found', 'none', 'no file at this link'],
+    ['not_listed', 'none', 'not in the folder'],
     ['no_reference_url', 'absent', 'without a link'],
   ])('%s has plain words and a side', (reason, side, words) => {
     const [g] = exclusionsOf(chatFile(reason, 403, 'accessDenied'));
@@ -58,7 +58,7 @@ describe('chat files', () => {
 
   it('an unknown reason is shown raw with its status and code, and blames nobody', () => {
     expect(exclusionsOf(chatFile('brand_new_reason', 418, 'teapot'))).toMatchObject([
-      { side: 'unknown', text: 'brand_new_reason', answer: 'Microsoft answered HTTP 418 (teapot)', count: 1 }]);
+      { side: 'unknown', text: 'brand_new_reason', answer: 'Answer received: HTTP 418 (teapot)', count: 1 }]);
   });
 
   it('a file without any reason is still a row with words', () => {
@@ -70,7 +70,7 @@ describe('chat files', () => {
   it('files the backend only counts stay visible', () => {
     const r = chatFile('not_found', 404, 'itemNotFound');
     r.chatSourceExclusions!.metadataOnlyItems = 8;
-    expect(exclusionsOf(r).map((g) => [g.side, g.count])).toEqual([['unknown', 7], ['absent', 1]]);
+    expect(exclusionsOf(r).map((g) => [g.side, g.count])).toEqual([['unknown', 7], ['none', 1]]);
     expect(exclusionsOf(row({ chatSourceExclusions: { metadataOnlyItems: 4, fileBytesCaptured: false } })))
       .toMatchObject([{ side: 'unknown', count: 4, unit: 'file' }]);
   });
@@ -82,7 +82,7 @@ describe('chat files', () => {
       { reason: 'not_found', httpStatus: 404, code: null, host: null, count: 2 },
       { reason: 'malware', httpStatus: 403, code: null, host: null, count: 1 }] });
     const text = Object.fromEntries(exclusionsOf(r).map((g) => [g.side, g.examples]));
-    expect(text.absent).toEqual(['Chat “c1”: 2 files, among a.docx, b.docx']);
+    expect(text.none).toEqual(['Chat “c1”: 2 files, among a.docx, b.docx']);
     expect(text.refused).toEqual(['Chat “c1”: 1 file, among a.docx, b.docx']);
   });
 
@@ -97,11 +97,10 @@ describe('one entry per cause for the whole backup (chatSourceExclusions.reasons
   const SITE = 'https://contoso-my.sharepoint.com/personal/jane';
   const locked = { reason: 'onedrive_owner_left', subReason: 'deleted', httpStatus: 423, code: 'notAllowed', innerCode: 'resourceLocked',
     host: 'sharepoint_my', site: SITE, owner: 'jane@contoso.com', files: 4, chats: 2, firstSeenAt: '2026-12-22T12:00:00+00:00',
-    lastAskedAt: '2026-12-25T12:00:00+00:00', timesAsked: 7, text: 'Backend sentence' };
-  const chats = [{ chatId: 'c1', name: 'Project chat', examples: ['plan.docx'],
-    reasons: [{ reason: 'onedrive_owner_left', httpStatus: 423, code: 'notAllowed', host: 'sharepoint_my', count: 1 }] }];
+    lastAskedAt: '2026-12-25T12:00:00+00:00', timesAsked: 7, text: 'Backend sentence',
+    examples: [{ chatId: 'c1', name: 'Project chat', count: 1, files: ['plan.docx'] }] };
   const backup = (reasons: ChatExclusionReason[], total = reasons.reduce((n, r) => n + r.files, 0)) =>
-    row({ chatSourceExclusions: { metadataOnlyItems: total, fileBytesCaptured: false, reasons, reasonsTotal: reasons.length, chats, chatsTotal: 1 } });
+    row({ chatSourceExclusions: { metadataOnlyItems: total, fileBytesCaptured: false, reasons, reasonsTotal: reasons.length } });
 
   it('locked OneDrive: whose it is, why, since when, and that the next backup picks it up', () => {
     const groups = exclusionsOf(backup([locked]));
@@ -126,11 +125,10 @@ describe('one entry per cause for the whole backup (chatSourceExclusions.reasons
     expect(g.answer).toContain('Code: onedrive_owner_left_archived');
   });
 
-  it('two locked OneDrives with the same cause are one row; with different causes, no file is pinned on either', () => {
+  it('two locked OneDrives with the same cause are one row; with different causes, each names its own files', () => {
     expect(exclusionsOf(backup([locked, { ...locked, site: SITE + '2', owner: 'joe@contoso.com', files: 1 }]))).toMatchObject([{ count: 5 }]);
-    const mixed = exclusionsOf(backup([locked, { ...locked, subReason: 'unlicensed', files: 1 }]));
-    expect(mixed).toHaveLength(2);
-    expect(mixed.flatMap((g) => g.examples).join()).not.toContain('plan.docx');
+    const mixed = exclusionsOf(backup([locked, { ...locked, subReason: 'unlicensed', files: 1, examples: [{ chatId: 'c2', name: null, count: 2, files: [] }] }]));
+    expect(mixed.map((g) => g.examples[1])).toEqual(['Chat “Project chat”: plan.docx', 'Chat “c2”: 2 files']);
   });
 
   it('one refused file in an open OneDrive: only that file is locked', () => {
@@ -143,7 +141,7 @@ describe('one entry per cause for the whole backup (chatSourceExclusions.reasons
   it('an unknown reason shows the backend\'s sentence and its raw code; what is not listed is still counted', () => {
     expect(exclusionsOf(backup([{ reason: 'brand_new', httpStatus: 418, code: null, host: null, files: 2, chats: 1, text: 'New sentence.' }], 9))).toMatchObject([
       { side: 'unknown', count: 7 },
-      { side: 'unknown', text: 'New sentence.', answer: 'Microsoft answered HTTP 418. Code: brand_new', count: 2 }]);
+      { side: 'unknown', text: 'New sentence.', answer: 'Answer received: HTTP 418. Code: brand_new', count: 2 }]);
   });
 });
 
@@ -168,8 +166,8 @@ describe('mail and archive', () => {
     expect(g.text).toContain('hidden mail folders');
   });
 
-  it('Teams copies are left out on purpose, not refused', () => {
-    expect(exclusionsOf(row({ mailSourceExclusions: [noted('teams_compliance_copies')] }))[0].side).toBe('choice');
+  it('Teams copies are nobody\'s fault', () => {
+    expect(exclusionsOf(row({ mailSourceExclusions: [noted('teams_compliance_copies')] }))[0].side).toBe('none');
   });
 
   it('an unknown folder kind keeps the backend\'s sentence and its raw code', () => {
@@ -205,7 +203,7 @@ describe('work still owed (PARTIAL / FAILED)', () => {
     expect(owed[0].examples).toEqual([`Inbox (${(1000).toLocaleString()})`]);
     expect(owed[1]).toMatchObject({ examples: ['Chat “c2”'], unnamed: 118 });
     expect(owed[2].answer).toBe('Code: export_item_error:ErrorServerBusy');
-    expect(owed[3].answer).toBe('Microsoft answered HTTP 500');
+    expect(owed[3].answer).toBe('Answer received: HTTP 500');
     // The first two days of a locked file: not settled yet, but the customer can already read "locked".
     expect(owed[4].text).toContain('locked');
     expect(owed[4].examples).toEqual(['Chat “A”: attachments unresolved: 2 (423 notAllowed ×2)']);
@@ -251,5 +249,142 @@ describe('wording', () => {
   it('adds counts per unit, never across units', () => {
     const g = (unit: 'file' | 'folder', count: number) => ({ side: 'refused' as const, text: '', unit, count, examples: [], unnamed: 0 });
     expect(totalsLabel([g('file', 1000), g('folder', 1), g('file', 1)])).toBe(`${(1001).toLocaleString()} files, 1 folder`);
+  });
+});
+
+describe('whose side: the backend decides, the own map only fills in for older builds', () => {
+  const entry = (reason: string, side: string | undefined, text?: string): ChatExclusionReason =>
+    ({ reason, side, text, httpStatus: 403, code: 'accessDenied', host: 'sharepoint', files: 1, chats: 1, examples: [] });
+  const one = (e: ChatExclusionReason) => exclusionsOf(row({ chatSourceExclusions: { metadataOnlyItems: 1, fileBytesCaptured: false, reasons: [e], reasonsTotal: 1 } }))[0];
+
+  it.each([['microsoft', 'refused'], ['tenant', 'tenant'], ['backup', 'owed'], ['unclassified', 'unknown']])('%s, for a reason this build has never seen', (side, label) => {
+    expect(one(entry('brand_new', side, 'Backend sentence.'))).toMatchObject({ side: label, text: 'Backend sentence.' });
+  });
+
+  it('keeps the own words when both agree', () => {
+    expect(one(entry('malware', 'microsoft', 'x')).text).toContain('blocked the download');
+    expect(one(entry('no_reference_url', 'microsoft', 'x')).side).toBe('absent');   // "did not return it": still Microsoft's side
+  });
+
+  it.each(['backup', 'unclassified'])('%s never reads as Microsoft\'s or the tenant\'s cause, whatever the own map says', (side) => {
+    for (const reason of ['malware', 'app_content_denied', 'onedrive_owner_left', 'not_found']) {
+      const g = one(entry(reason, side));
+      expect(['refused', 'absent', 'tenant']).not.toContain(g.side);
+      expect(`${g.text} ${g.action ?? ''} ${g.answer}`).not.toMatch(/microsoft|admin|owner's/i);
+    }
+  });
+
+  it('a side this build does not know is not classified, never somebody\'s fault', () => {
+    expect(one(entry('malware', 'martians')).side).toBe('unknown');
+  });
+
+  it('holds for folder rows too', () => {
+    const [g] = exclusionsOf(row({ archiveProviderGaps: [{ kind: 'archive_folder_gone', side: 'unclassified', reason: 'Not proven yet.', folders: 1, paths: [] }] }));
+    expect(g).toMatchObject({ side: 'unknown', text: 'Not proven yet.' });
+  });
+});
+
+describe('links that are not files', () => {
+  it('side "none" is nobody\'s: a page link stays a kept link, anything else holds nothing to back up', () => {
+    const one = (reason: string, side: string) => exclusionsOf(row({ chatSourceExclusions: { metadataOnlyItems: 1, fileBytesCaptured: false, reasonsTotal: 1, reasons: [
+      { reason, side, text: 'Backend sentence.', httpStatus: 400, code: null, host: null, files: 1, chats: 1, examples: [] }] } }))[0];
+    expect(one('sharepoint_page', 'none').side).toBe('link');
+    expect(one('not_found', 'none').side).toBe('none');
+    expect(one('brand_new', 'none')).toMatchObject({ side: 'none', text: 'Backend sentence.' });
+    expect(leftOut([one('sharepoint_page', 'none'), one('not_found', 'none')])).toEqual([]);
+    expect(one('sharepoint_page', 'unclassified').side).toBe('unknown');
+  });
+
+  const links = (n: number) => ({ reason: 'sharepoint_page', httpStatus: 400, code: 'invalidRequest', host: 'sharepoint', files: n, chats: 1,
+    examples: [{ chatId: 'c1', name: 'Project chat', count: n, files: ['Home.aspx'] }] });
+  it('are neutral and not counted as not backed up', () => {
+    const groups = exclusionsOf(row({ chatSourceExclusions: { metadataOnlyItems: 5, fileBytesCaptured: false, reasonsTotal: 2, reasons: [links(3),
+      { reason: 'malware', httpStatus: 403, code: null, host: null, files: 2, chats: 1, examples: [] }] } }));
+    expect(groups.map((g) => [g.side, g.count, g.unit])).toEqual([['refused', 2, 'file'], ['link', 3, 'link']]);
+    expect(totalsLabel(leftOut(groups))).toBe('2 files');
+    expect(groups[1].examples).toEqual(['Chat “Project chat”: Home.aspx and 2 more']);
+  });
+});
+
+describe('the other rows a backup records', () => {
+  const noted = (kind: string, count: number, over = {}) => ({ kind, count, reason: 'Backend sentence.', httpStatus: null, code: null,
+    missing: count, paths: [] as string[], examples: [] as string[], ...over });
+
+  it('link attachments: kept links are neutral, the others say why', () => {
+    const groups = exclusionsOf(row({ type: 'USER_MAIL', attachmentLinks: [noted('link_kept', 9, { missing: 0 }),
+      noted('link_refused_403', 1, { httpStatus: 403, side: 'microsoft' })] }));
+    expect(groups).toMatchObject([{ side: 'refused', count: 1, unit: 'attachment', text: 'Backend sentence.', answer: 'Microsoft answered HTTP 403' },
+      { side: 'link', count: 9, unit: 'link' }]);
+  });
+
+  it('group post attachments: names, how many more, and conversations still to read', () => {
+    expect(exclusionsOf(row({ groupPostAttachments: [noted('group_attachment_refused_404', 61, { httpStatus: 404, side: 'microsoft', examples: ['a.pdf'] }),
+      noted('group_attachments_left', 3, { side: 'backup' })] }))).toMatchObject([
+      { side: 'owed', count: 3, unit: 'conversation', unnamed: 0 }, { side: 'refused', count: 61, unit: 'attachment', examples: ['a.pdf'], unnamed: 60 }]);
+  });
+
+  it('no mailbox', () => {
+    const groups = exclusionsOf(row({ noMailbox: [noted('no_mailbox', 1, { reason: 'No Exchange Online mailbox', side: 'tenant', httpStatus: 404 })] }));
+    expect(groups).toMatchObject([{ side: 'tenant', text: 'No Exchange Online mailbox' }]);
+    expect(totalsLabel([{ ...groups[0], count: 2 }])).toBe('2 mailboxes');
+  });
+
+  it('archive items Microsoft answered with an error are listed once, by the row that says whose side', () => {
+    const kind = 'export_item_error:ItemNotFound';
+    const errors = { archiveItemErrors: [noted(kind, 7, { side: 'microsoft', code: 'ItemNotFound', innerCode: 'X', paths: ['Inbox'] })] };
+    const expected = [{ side: 'refused', count: 7, unit: 'item', examples: ['Inbox'], answer: 'Microsoft answered ItemNotFound / X' }];
+    expect(exclusionsOf(row(errors))).toMatchObject(expected);
+    const both = exclusionsOf(row({ ...errors, status: 'PARTIAL', archiveGaps: { folders: [], items: [{ kind, count: 7, top_paths: [{ path: 'Inbox', count: 7 }] }] } }));
+    expect(both).toMatchObject(expected);
+    expect(both).toHaveLength(1);
+  });
+
+  it('chats of another organization, on a COMPLETED backup too', () => {
+    const [g] = exclusionsOf(row({ chatGaps: { incompleteCount: 0, incomplete: [], incompleteTotal: 0, inaccessible: [], inaccessibleTotal: 0, exportFallback: [],
+      exportFallbackTotal: 0, externalTenant: [{ chatId: 'x1', name: 'Vendor', reason: 'r' }], externalTenantTotal: 70 } }));
+    expect(g).toMatchObject({ count: 70, unit: 'chat', unnamed: 69 });
+    expect(g.text).toContain('another organization');
+  });
+});
+
+describe('a chat not read completely, when the backend says whose side', () => {
+  it.each([['microsoft', 'refused'], ['tenant', 'tenant'], ['backup', 'owed']])('%s', (side, label) => {
+    const [g] = exclusionsOf(row({ status: 'PARTIAL', chatGaps: { incompleteCount: 1, incompleteTotal: 1, incomplete: [
+      { chatId: 'c1', name: 'A', side, reason: 'attachments unresolved: 1 (423 notAllowed)' }], inaccessible: [], inaccessibleTotal: 0, exportFallback: [], exportFallbackTotal: 0 } }));
+    expect(g).toMatchObject({ side: label, unit: 'chat', count: 1, examples: ['Chat “A”: attachments unresolved: 1 (423 notAllowed)'] });
+    if (side === 'backup') expect(g.text).not.toMatch(/microsoft/i);
+  });
+});
+
+describe('sides on the parts of an unfinished backup', () => {
+  const noted = (kind: string, count: number, side: string, over = {}) => ({ kind, side, count, reason: 'Backend sentence.', httpStatus: null, code: null,
+    missing: count, paths: [] as string[], examples: [] as string[], ...over });
+
+  it('archive gaps take the backend\'s side', () => {
+    const archiveGaps = { items: [{ kind: 'source_changed', side: 'backup', count: 5, top_paths: [] }],
+      folders: [{ kind: 'folder_unreadable', side: 'microsoft', status: '403', count: 1, paths: ['Inbox'] }] };
+    expect(exclusionsOf(row({ status: 'PARTIAL', archiveGaps }))).toMatchObject([{ side: 'owed', count: 5 },
+      { side: 'refused', count: 1, answer: 'Microsoft answered HTTP 403' }]);
+    // The breakdown is the reason: no second "did not complete" row in the run view, whoever's side it is on.
+    const user = { ...row({ displayName: 'User 1', type: 'ENTRA_USER' }), children: [row({ status: 'PARTIAL', reason: 'x', archiveGaps: { items: [], folders: archiveGaps.folders } })] };
+    expect(collectExclusions([user])).toMatchObject([{ side: 'refused' }]);
+  });
+
+  it('mail folders not read: messages, with the folders as examples', () => {
+    expect(exclusionsOf(row({ status: 'PARTIAL', mailFolderGaps: [noted('mail_folder_not_read', 120, 'backup', { paths: ['/Inbox'] })] })))
+      .toMatchObject([{ side: 'owed', count: 120, unit: 'message', examples: ['/Inbox'], unnamed: 0, text: 'Backend sentence.' }]);
+  });
+
+  it('skipped mail attachments are listed once, from the rows with sides', () => {
+    const groups = exclusionsOf(row({ attachmentsSkipped: { mime_refused_403: 2 }, attachmentsSkippedReasons: [noted('mime_refused_403', 2, 'microsoft')] }));
+    expect(groups).toMatchObject([{ side: 'refused', count: 2, unit: 'message', answer: 'Microsoft answered HTTP 403' }]);
+    expect(groups).toHaveLength(1);
+  });
+
+  it('refused chats never read as Microsoft\'s when the backend says otherwise', () => {
+    const gaps = (side: string) => row({ chatGaps: { incompleteCount: 0, incomplete: [], incompleteTotal: 0, exportFallback: [], exportFallbackTotal: 0,
+      inaccessible: [{ chatId: 'c', name: 'A', reason: 'r', side }], inaccessibleTotal: 1 } });
+    expect(exclusionsOf(gaps('microsoft'))[0].text).toContain('Microsoft');
+    expect(exclusionsOf(gaps('unclassified'))[0]).toMatchObject({ side: 'unknown', text: 'The chat is not in this backup.' });
   });
 });
