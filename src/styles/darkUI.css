@@ -3242,7 +3242,9 @@
 }
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-reason.is-note,
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gaps > summary,
-[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-cause-answer {
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-cause-answer,
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-tech > summary,
+[data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-tech-answer dt {
   color: var(--tm-body) !important;
 }
 [data-theme="dark"] .modal-overlay .audit-modal-compact.mini-modal .mini-gaps {

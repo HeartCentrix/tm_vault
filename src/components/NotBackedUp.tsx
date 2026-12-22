@@ -1,11 +1,55 @@
 import { useMemo, useState } from 'react';
-import type { BatchChildResource } from '../services/activity';
+import type { BatchChildResource, ProviderError } from '../services/activity';
 import { rollupParentStatus } from '../utils/activityGlyphs';
-import { collectExclusions, leftOut, SIDE_LABEL, statusLine, totalsLabel, type Exclusion } from '../utils/notBackedUp';
+import { collectExclusions, leftOut, recordText, SIDE_LABEL, statusLine, totalsLabel, type Exclusion } from '../utils/notBackedUp';
 import { plural } from '../utils/activityLabels';
 
 const FIRST = 3;
 const PAGE = 50;   // as the drilldown's own resource list
+
+const RECORDS = 20;   // as many as one backup keeps
+
+/** Microsoft's answers in full for support; closed. On screen only what identifies them: the rest is in the copied text. */
+function TechnicalDetails({ records }: { records: ProviderError[] }) {
+  return (
+    <details className="mini-tech">
+      <summary>Technical details</summary>
+      <p>Answers Microsoft gave in this backup that belong to these items or have the same status and code.</p>
+      {records.slice(0, RECORDS).map((e) => <Answer key={e.id} record={e} />)}
+      {records.length > RECORDS && <p>{RECORDS} of {records.length.toLocaleString()} answers shown.</p>}
+    </details>
+  );
+}
+
+function Answer({ record: e }: { record: ProviderError }) {
+  const [copied, setCopied] = useState('');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(recordText(e));
+      setCopied('Copied');
+    } catch {   // no permission, or not a secure page
+      setCopied('Could not copy');
+    }
+  };
+  const rows = [
+    ['Answer', [e.status && `HTTP ${e.status}`, e.code].filter(Boolean).join(' ')],
+    ['Inner errors', (e.inner ?? []).map((i) => i.code || i.type).filter(Boolean).join(' → ')],
+    ['Request id', e.headers?.['request-id']],
+    ['Client request id', e.headers?.['client-request-id']],
+    ['Time', e.at && new Date(e.at).toLocaleString()],
+    ['Request', [e.request?.method, e.request?.route].filter(Boolean).join(' ')],
+    ['Stage', e.request?.stage],
+    ['Attempt', e.attempt],
+  ].filter(([, value]) => value);
+  return (
+    <div className="mini-tech-answer">
+      <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+      <button type="button" className="mini-show-more-link" onClick={copy}>Copy for support</button>
+      <span role="status">{copied}</span>
+      {!!e.mask?.length && <p>The copied text is the whole record. Microsoft&apos;s own words in it can contain names or addresses.</p>}
+    </div>
+  );
+}
 
 function Cause({ group: g }: { group: Exclusion }) {
   const [visible, setVisible] = useState(FIRST);
@@ -20,6 +64,7 @@ function Cause({ group: g }: { group: Exclusion }) {
       <p>{g.text}</p>
       {g.action && <p><strong>What you can do:</strong> {g.action}</p>}
       {g.answer && <p className="mini-cause-answer">{g.answer}</p>}
+      {!!g.records?.length && <TechnicalDetails records={g.records} />}
       {total > 0 && <ul>{g.examples.slice(0, visible).map((x, i) => <li key={i}>{x}</li>)}</ul>}
       {total > FIRST && (
         <p>

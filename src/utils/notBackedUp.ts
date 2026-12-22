@@ -1,6 +1,6 @@
 // What a backup did not store, and why, in plain words (Activity drilldown). Pure, for vitest.
 // Says only what the backend's codes prove: a code this file does not know is shown raw, under "Cause not classified".
-import type { ActivityItem, BatchChildResource, ChatExclusionReason, ChatGap, FolderExclusion, NotedExclusion } from '../services/activity';
+import type { ActivityItem, BatchChildResource, ChatExclusionReason, ChatGap, FolderExclusion, NotedExclusion, ProviderError } from '../services/activity';
 import { gapKindLabel, plural, TYPE_LABEL } from './activityLabels';
 
 /** Whose side a cause is on, in display order: owed work first. */
@@ -38,6 +38,8 @@ export interface Exclusion {
   examples: string[];
   /** Counted by the backend, but not in its list of names. */
   unnamed: number;
+  /** Microsoft's full answers behind it; only where no cause is proven or the backup could not finish. */
+  records?: ProviderError[];
 }
 
 interface Cause { side: Side; text: string; action?: string }
@@ -161,11 +163,13 @@ function merge(all: Exclusion[]): Exclusion[] {
   for (const e of all) {
     const key = [e.side, e.text, e.answer, e.unit].join('|');
     const seen = rows.get(key);
-    if (!seen) { rows.set(key, { ...e, examples: [...e.examples] }); continue; }
+    if (!seen) { rows.set(key, { ...e, examples: [...e.examples], records: [...(e.records ?? [])] }); continue; }
     seen.count += e.count;
     seen.unnamed += e.unnamed;
     if (e.items) seen.items = (seen.items ?? 0) + e.items;
     for (const x of e.examples) seen.examples.push(x);
+    // The id names the answer, not who got it.
+    for (const x of e.records ?? []) if (!seen.records!.some((y) => y.id === x.id)) seen.records!.push(x);
   }
   const order = Object.keys(SIDE_LABEL);
   return [...rows.values()].sort((a, b) => order.indexOf(a.side) - order.indexOf(b.side) || b.count - a.count);
@@ -182,6 +186,15 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
   const chat = (c: { chatId: string; name?: string | null }) => `${owner ? 'chat' : 'Chat'} “${c.name || c.chatId}”`;
   const withReason = (c: { chatId: string; name?: string | null; reason?: string | null }) => chat(c) + (c.reason ? `: ${c.reason}` : '');
 
+  /** Microsoft's answers behind an item: the one attached to it; where no cause is proven, else those of this backup with
+      the same status and code (a record stands for every failure with that answer). Never for a cause that is known. */
+  const records = (side: Side, attached: ProviderError | undefined, match: (e: ProviderError) => boolean): ProviderError[] =>
+    side !== 'unknown' && side !== 'owed' ? []
+      : attached ? [attached]
+      : side === 'unknown' ? (r.providerErrors ?? []).filter(match) : [];
+  const sameAnswer = (status?: number | null, code?: string | null) => (e: ProviderError) =>
+    !!(status || code) && (!status || e.status === status) && (!code || e.code === code);
+
   const files = r.chatSourceExclusions;
   const fileLine = (c: { chatId: string; name?: string | null }, count: number, names: string[], certain = true) => {
     const more = count - names.length;
@@ -194,7 +207,7 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
   for (const x of files?.reasons ?? []) {
     explained += x.files;
     const { cause, answer } = fileCause(x, true);
-    add(cause, x.files, 'file', { answer,
+    add(cause, x.files, 'file', { answer, records: records(cause.side, x.providerError, sameAnswer(x.httpStatus, x.code)),
       examples: [...(x.site ? [placeLine(x)] : []), ...(x.examples ?? []).map((c) => fileLine(c, c.count, c.files))] });
   }
   for (const c of files?.reasons ? [] : files?.chats ?? []) {   // backups of older builds: per chat only
@@ -202,7 +215,7 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
       explained += x.count;
       const { cause, answer } = fileCause(x, false);
       // Its names are per chat: with several reasons nobody knows which file had which.
-      add(cause, x.count, 'file', { answer, examples: [fileLine(c, x.count, c.examples, c.reasons.length === 1)] });
+      add(cause, x.count, 'file', { answer, records: records(cause.side, undefined, sameAnswer(x.httpStatus, x.code)), examples: [fileLine(c, x.count, c.examples, c.reasons.length === 1)] });
     }
   }
   const counted = (files?.metadataOnlyItems ?? 0) - explained;
@@ -216,6 +229,7 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
     const cause = sided(own, f.side, f.reason, f.kind);
     const names = [...f.paths.map((p) => p || '(root)'), ...(f.examples ?? [])];
     add(cause, count, unit, {
+      records: records(cause.side, f.providerError, sameAnswer(f.httpStatus ?? status, f.code)),
       answer: answerOf(cause.side, f.httpStatus ?? status, [f.code, f.innerCode].filter(Boolean).join(' / '), cause !== own && !f.side && cause.text !== f.kind && f.kind),
       // An item's paths are its folders, not its name.
       items: items || undefined, examples: names, unnamed: names.length && unit !== 'item' ? Math.max(0, count - names.length) : 0 });
@@ -237,12 +251,12 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
     if (r.archiveItemErrors?.some((f) => f.kind === g.kind)) continue;   // the same items, already listed with their side
     const side = sideOr(g.side, 'owed');
     add({ side, text: `Online Archive: ${gapKindLabel(g.kind.split(':')[0])}` }, g.count, 'item',
-      { answer: answerOf(side, null, null, g.kind), examples: g.top_paths.map((p) => `${p.path || '(root)'} (${p.count.toLocaleString()})`) });
+      { answer: answerOf(side, null, null, g.kind), records: records(side, g.providerError, sameAnswer(null, g.kind.split(':')[1])), examples: g.top_paths.map((p) => `${p.path || '(root)'} (${p.count.toLocaleString()})`) });
   }
   for (const g of r.archiveGaps?.folders ?? []) {
     const side = sideOr(g.side, 'owed');
     add({ side, text: g.status ? 'Online Archive: folder not read' : `Online Archive: ${gapKindLabel(g.kind)}` }, g.count, 'folder',
-      { answer: answerOf(side, Number(g.status), null, !g.status && g.kind), examples: g.paths.map((p) => p || '(root)'),
+      { answer: answerOf(side, Number(g.status), null, !g.status && g.kind), records: records(side, g.providerError, sameAnswer(Number(g.status))), examples: g.paths.map((p) => p || '(root)'),
         unnamed: Math.max(0, g.count - g.paths.length) });
   }
 
@@ -254,7 +268,12 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
       if (/\b423\b/.test(c.reason ?? '')) return { side: 'owed', text: 'Microsoft 365 reports files in the chat as locked. The backup keeps asking; when the answer stays the same for about two days, the files are listed as refused by Microsoft.' };
       return NOT_READ;
     };
-    for (const c of gaps.incomplete) add(causeOf(c), 1, 'chat', { examples: [withReason(c)] });
+    for (const c of gaps.incomplete) {
+      const cause = causeOf(c);
+      const answers = [...(c.reason ?? '').matchAll(/\b([45]\d\d) (\w+)/g)].map((m) => sameAnswer(Number(m[1]), m[2]));
+      add(cause, 1, 'chat', { examples: [withReason(c)],
+        records: records(cause.side, c.providerError, (e) => e.resource?.chat === c.chatId || answers.some((same) => same(e))) });
+    }
     const unnamed = Math.max(gaps.incompleteCount, gaps.incompleteTotal) - gaps.incomplete.length;
     if (unnamed > 0) add(NOT_READ, unnamed, 'chat', { unnamed });
     if (gaps.inaccessibleTotal > 0) {
@@ -269,18 +288,16 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
     }
   }
 
-  // Run view only: a workload's own row already shows its license skip and its reason.
-  if (owner) {
-    const type = TYPE_LABEL[r.type] || r.type;
-    if (r.skippedNoLicense) {
-      add({ side: 'tenant', text: 'The user has no Microsoft 365 license for this workload.', action: 'Assign the license; backups then include it on their own.' },
-        1, 'backup', { examples: [`${type}: no ${r.licenseHint || 'Microsoft 365'} license`] });
-    }
-    const broken = r.archiveGaps || r.mailFolderGaps || r.chatGaps?.incompleteCount;   // the parts are listed above
-    if ((r.status === 'PARTIAL' || r.status === 'FAILED') && !broken) {
-      add({ side: 'owed', text: 'The backup did not complete. Each one has its own reason.' }, 1, 'backup',
-        { examples: [`${type}: ${r.reason || r.status}`] });
-    }
+  const type = TYPE_LABEL[r.type] || r.type;
+  // Run view only: a workload's own row already shows its license skip, and its reason.
+  if (owner && r.skippedNoLicense) {
+    add({ side: 'tenant', text: 'The user has no Microsoft 365 license for this workload.', action: 'Assign the license; backups then include it on their own.' },
+      1, 'backup', { examples: [`${type}: no ${r.licenseHint || 'Microsoft 365'} license`] });
+  }
+  const broken = r.archiveGaps || r.mailFolderGaps || r.chatGaps?.incompleteCount;   // the parts are listed above
+  if ((r.status === 'PARTIAL' || r.status === 'FAILED') && !broken && (owner || r.providerErrors?.length)) {
+    add({ side: 'owed', text: 'The backup did not complete. Its own reason is given with it.' }, 1, 'backup',
+      { examples: owner ? [`${type}: ${r.reason || r.status}`] : [], records: r.providerErrors });
   }
   return merge(out);
 }
@@ -313,3 +330,6 @@ export const hasLeftOut = (sides: ActivityItem['exclusionSides']): boolean =>
   Object.entries(sides ?? {}).some(([side, count]) => side !== 'none' && (count ?? 0) > 0);
 export const runStatusLabel = (status: string, sides: ActivityItem['exclusionSides']): string =>
   status === 'Done' && hasLeftOut(sides) ? 'Completed with exclusions' : status;
+
+/** What an admin pastes to support: the whole record, nothing left out. */
+export const recordText = (record: ProviderError): string => JSON.stringify(record, null, 2);

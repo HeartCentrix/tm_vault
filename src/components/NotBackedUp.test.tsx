@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { NotBackedUp, RunExclusions } from './NotBackedUp';
+import { recordText } from '../utils/notBackedUp';
 import { ResourceReason } from './ActivityRow';
 import type { Exclusion } from '../utils/notBackedUp';
-import type { BatchChildResource } from '../services/activity';
+import type { BatchChildResource, ProviderError } from '../services/activity';
 
 const group: Exclusion = { side: 'refused', text: 'Microsoft 365 reports this file as locked.', action: 'Unlock it.',
   answer: 'Microsoft answered HTTP 423 (notAllowed)', count: 1, unit: 'file', examples: ['Chat “A”: a.docx'], unnamed: 0 };
@@ -36,6 +37,44 @@ describe('NotBackedUp', () => {
 
   it('says when the backup named only some of them', () => {
     expect(render([{ ...group, unnamed: 118 }])).toContain('118 more are counted but not named');
+  });
+});
+
+describe('technical details', () => {
+  // As shared/provider_error.describe() writes it.
+  const record: ProviderError = {
+    id: '2ee11c734e53', at: '2026-12-22T18:36:22+00:00', site: 'chat_attachment', status: 400, code: 'invalidRequest', message: 'Secret-looking sentence.',
+    inner: [{ code: 'outer', date: '2026-12-22T10:00:00' }, { code: 'invalidUrl', message: 'deeper' }],
+    headers: { 'request-id': '1111-aaaa', 'client-request-id': '2222-bbbb', 'x-ms-ags-diagnostic': 'DIAG' },
+    request: { method: 'GET', host: 'graph', version: 'v1.0', route: '/shares/{id}/driveItem', stage: 'library_match' }, attempt: 2,
+    error: { type: 'HTTPStatusError', frames: ['chat_capture.py:283 failure'] }, mask: ['message', 'stacktrace'],
+  };
+  const unclassified: Exclusion = { ...group, side: 'unknown', text: 'x', action: undefined, answer: undefined, records: [record] };
+
+  it('are closed, and show status, code, inner errors, request ids, time, request and attempt', () => {
+    const html = render([unclassified]);
+    expect(html).toMatch(/<details[^>]*><summary>Technical details/);
+    expect(html).not.toContain('<details open');
+    for (const shown of ['HTTP 400', 'invalidRequest', 'outer → invalidUrl', '1111-aaaa', '2222-bbbb', new Date(record.at!).toLocaleString(),
+      'GET /shares/{id}/driveItem', 'library_match', '2', '<button type="button"', 'Copy for support']) expect(html).toContain(shown);
+  });
+
+  it('keep code frames, other headers and Microsoft\'s free text out of sight; the copied text has the whole record', () => {
+    const html = render([unclassified]);
+    for (const hidden of ['chat_capture.py', 'DIAG', 'Secret-looking', 'deeper']) expect(html).not.toContain(hidden);
+    expect(html).toContain('can contain names');
+    expect(JSON.parse(recordText(record))).toEqual(record);
+  });
+
+  it('leave out what a record does not have', () => {
+    const html = render([{ ...unclassified, records: [{ id: 'z', code: 'only' }] }]);
+    expect(html).toContain('only');
+    expect(html).not.toMatch(/undefined|null|HTTP|Request id|Attempt|Invalid Date|can contain names/);
+  });
+
+  it('are absent without a record', () => {
+    expect(render([{ ...unclassified, records: [] }])).not.toContain('Technical details');
+    expect(render([group])).not.toContain('Technical details');
   });
 });
 

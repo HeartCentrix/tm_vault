@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { collectExclusions, exclusionsOf, leftOut, statusLine, totalsLabel } from './notBackedUp';
-import type { BatchChildResource, ChatExclusionReason } from '../services/activity';
+import type { BatchChildResource, ChatExclusionReason, ProviderError } from '../services/activity';
 
 const row = (over: Partial<BatchChildResource>): BatchChildResource =>
   ({ resourceId: 'r1', displayName: 'Chats', type: 'USER_CHATS', tier: 2, status: 'COMPLETED', ...over });
@@ -391,5 +391,57 @@ describe('sides on the parts of an unfinished backup', () => {
       inaccessible: [{ chatId: 'c', name: 'A', reason: 'r', side }], inaccessibleTotal: 1 } });
     expect(exclusionsOf(gaps('microsoft'))[0].text).toContain('Microsoft');
     expect(exclusionsOf(gaps('unclassified'))[0]).toMatchObject({ side: 'unknown', text: 'The chat is not in this backup.' });
+  });
+});
+
+describe('technical details: Microsoft\'s stored answers', () => {
+  const record = (id: string, status: number, code: string, over = {}): ProviderError => ({ id, status, code, ...over });
+  const bad = record('a', 400, 'invalidRequest', { resource: { chat: '19:other' } });
+  const other = record('b', 400, 'badArgument');
+  const providerErrors = [bad, other, record('c', 403, 'accessDenied')];
+  const file = (side: string, over = {}): Partial<BatchChildResource> => ({ chatSourceExclusions: { metadataOnlyItems: 1, fileBytesCaptured: false, reasonsTotal: 1,
+    reasons: [{ reason: 'x', side, text: 'T', httpStatus: 400, code: 'invalidRequest', host: null, files: 1, chats: 1, examples: [], ...over }] } });
+  const ids = (r: Partial<BatchChildResource>) => exclusionsOf(row({ providerErrors, ...r })).map((g) => (g.records ?? []).map((e) => e.id));
+
+  it('not classified: the answers of this backup with the same status and code, no others', () => {
+    expect(ids(file('unclassified'))).toEqual([['a']]);
+    expect(ids(file('unclassified', { httpStatus: 409, code: 'conflict' }))).toEqual([[]]);
+    expect(ids(file('unclassified', { httpStatus: null, code: null }))).toEqual([[]]);   // nothing to match by: nothing claimed
+  });
+
+  it('a record attached to the item wins', () => {
+    expect(ids(file('unclassified', { providerError: other }))).toEqual([['b']]);
+    expect(ids(file('backup', { providerError: other }))).toEqual([['b']]);
+  });
+
+  it('backup: only an attached record; Microsoft, tenant and none: never, not even an attached one', () => {
+    expect(ids(file('backup'))).toEqual([[]]);
+    for (const side of ['microsoft', 'tenant', 'none']) expect(ids(file(side, { providerError: bad }))).toEqual([[]]);
+  });
+
+  it('an unfinished chat is matched by its own id or by the answers in its reason', () => {
+    const chat = (chatId: string, reason: string) => ({ chatGaps: { incompleteCount: 1, incompleteTotal: 1, inaccessible: [], inaccessibleTotal: 0, exportFallback: [],
+      exportFallbackTotal: 0, incomplete: [{ chatId, reason, side: 'unclassified', text: 'T' }] } });
+    expect(ids(chat('19:other', 'validation gaps: 1'))).toEqual([['a']]);
+    expect(ids(chat('19:x', 'attachments unresolved: 9 (400 invalidRequest ×8, 400 badArgument)'))).toEqual([['a', 'b']]);
+    expect(ids(chat('19:x', 'validation gaps: 1'))).toEqual([[]]);
+  });
+
+  it('folder rows and archive gaps too', () => {
+    expect(ids({ mailFolderGaps: [{ kind: 'k', side: 'backup', reason: 'R', count: 1, paths: [], examples: [], providerError: other }] })).toEqual([['b']]);
+    expect(ids({ status: 'PARTIAL', archiveGaps: { items: [], folders: [{ kind: 'k', side: 'unclassified', status: '400', count: 1, paths: [] }] } })).toEqual([['a', 'b']]);
+  });
+
+  it('a backup that failed as a whole owns all its records, on its own row as well', () => {
+    const failed = { status: 'FAILED', reason: 'stopped' };
+    expect(ids(failed)).toEqual([['a', 'b', 'c']]);
+    expect(exclusionsOf(row(failed))).toEqual([]);   // no record: the row's reason line already says it
+  });
+
+  it('the same answer from many users is listed once', () => {
+    const user = (n: number) => ({ ...row({ resourceId: `u${n}`, displayName: `User ${n}`, type: 'ENTRA_USER' }), children: [row({ providerErrors, ...file('unclassified') })] });
+    const [g] = collectExclusions([user(1), user(2)]);
+    expect(g.count).toBe(2);
+    expect(g.records!.map((e) => e.id)).toEqual(['a']);
   });
 });

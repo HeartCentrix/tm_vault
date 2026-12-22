@@ -61,11 +61,11 @@ export interface ActivityItem {
 }
 
 export interface ArchiveGaps {
-  items: { kind: string; count: number; top_paths: { path: string; count: number }[]; side?: ExclusionSide }[];
-  folders: { kind: string; status: string | null; count: number; paths: string[]; side?: ExclusionSide }[];
+  items: { kind: string; count: number; top_paths: { path: string; count: number }[]; side?: ExclusionSide; providerError?: ProviderError }[];
+  folders: { kind: string; status: string | null; count: number; paths: string[]; side?: ExclusionSide; providerError?: ProviderError }[];
 }
 
-export interface ChatGap { chatId: string; name?: string | null; reason?: string | null; side?: ExclusionSide; text?: string }
+export interface ChatGap { chatId: string; name?: string | null; reason?: string | null; side?: ExclusionSide; text?: string; providerError?: ProviderError }
 
 export interface ChatGaps {
   incompleteCount: number;
@@ -82,6 +82,23 @@ export interface ChatGaps {
 
 /** Whose side a cause is on, as the backend proved it; absent on backups of older builds. none: nothing is missing. */
 export type ExclusionSide = 'microsoft' | 'tenant' | 'backup' | 'none' | 'unclassified' | (string & {});
+
+/** Microsoft's full answer to a failure nobody could classify, as the backend stored it (its provider_error record). */
+export interface ProviderError {
+  id: string;
+  at?: string;
+  status?: number;
+  code?: string;
+  /** Outermost first. */
+  inner?: { code?: string; type?: string; [key: string]: unknown }[];
+  headers?: Record<string, string>;
+  request?: { method?: string; route?: string; stage?: string; [key: string]: unknown };
+  attempt?: number;
+  resource?: { chat?: string; [key: string]: unknown };
+  /** Keys, at any depth, that can hold a person's name or address. */
+  mask?: string[];
+  [key: string]: unknown;
+}
 
 /** One cause (and locked place) over the whole backup. */
 export interface ChatExclusionReason {
@@ -102,6 +119,7 @@ export interface ChatExclusionReason {
   /** The backend's own sentence. */
   text?: string;
   side?: ExclusionSide;
+  providerError?: ProviderError;
   /** The first chats with this cause, and the names of its files. */
   examples?: { chatId: string; name?: string | null; count: number; files: string[] }[];
 }
@@ -128,6 +146,7 @@ export interface FolderExclusion {
   kind: string;
   reason?: string | null;
   side?: ExclusionSide;
+  providerError?: ProviderError;
   folders: number;
   httpStatus?: number | null;
   code?: string | null;
@@ -178,6 +197,8 @@ export interface BatchChildResource {
   attachmentLinks?: NotedExclusion[];
   groupPostAttachments?: NotedExclusion[];
   noMailbox?: NotedExclusion[];
+  // Every answer of Microsoft in this backup that nobody could classify, once per distinct answer.
+  providerErrors?: ProviderError[];
   // Mail: messages whose attachments were given up on, by why (bodies are stored; any status).
   attachmentsSkipped?: Record<string, number>;
   // The same with sides; newer backends only.

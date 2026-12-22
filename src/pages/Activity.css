@@ -1018,6 +1018,14 @@
 .mini-cause ul { margin-top: 4px; padding-left: 12px; }
 .mini-cause-answer { color: #6b7280; }
 .mini-cause .mini-show-more-link { padding-left: 0; }
+.mini-tech { margin-top: 4px; }
+.mini-tech > summary { cursor: pointer; color: #6b7280; width: fit-content; }
+.mini-tech > summary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 2px; }
+.mini-tech-answer { margin: 6px 0; padding-left: 12px; }
+.mini-tech-answer dl { margin: 0; }
+.mini-tech-answer dl > div { display: grid; grid-template-columns: 110px 1fr; gap: 8px; }
+.mini-tech-answer dt { color: #6b7280; }
+.mini-tech-answer dd { margin: 0; }
 .mini-run-causes { margin-bottom: 12px; }
 .mini-run-causes .mini-reason,
 .mini-run-causes .mini-gaps { padding-left: 0; }
