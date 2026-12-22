@@ -73,13 +73,32 @@ describe('shared activity status for Overview and Activity', () => {
     expect(result.items[0].status).toBe(status);
   });
 
+  it.each([{ partial: 1 }, { failed: 2 }])('shows a settled backup with %o as Partial', async warnings => {
+    const result = await load({ ...row, status: 'Done', counts: undefined, warnings });
+    expect(result.items[0].status).toBe('Partial');
+  });
+
+  it.each([
+    ['In Progress', 'In Progress'], ['Done', 'Partial'], ['Warning', 'Warning'], ['Partial', 'Partial'],
+  ] as const)('reads %s with a warning count and no work summaries as %s', async (status, shown) => {
+    expect((await load({ ...row, status })).items[0].status).toBe(shown);
+  });
+
+  it('the Partial filter asks the server for Partial, and the Done rows it answers with read Partial', async () => {
+    const reply = vi.fn().mockResolvedValue(Response.json({ items: [{ ...row, status: 'Done' }], total: 1 }));
+    vi.stubGlobal('fetch', reply);
+    const result = await getActivities({ status: 'Partial' });
+    expect(new URL(reply.mock.calls[0][0], 'http://x').searchParams.get('status')).toBe('Partial');
+    expect(result.items.map(i => i.status)).toEqual(['Partial']);
+  });
+
   it('keeps license-only skips informational', async () => {
     const result = await load({ ...row, status: 'Done', counts: undefined, warnings: { skipped_no_license: 2 } });
     expect(result.items[0].status).toBe('Done');
   });
 
   it.each(['In Progress', 'Done', 'Warning', 'Partial'] as const)('preserves legacy %s without work summaries', async status => {
-    const result = await load({ ...row, status });
+    const result = await load({ ...row, status, counts: undefined, warnings: null });
     expect(result.items[0].status).toBe(status);
   });
 });
