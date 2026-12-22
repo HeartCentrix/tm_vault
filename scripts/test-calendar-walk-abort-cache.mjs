@@ -1,6 +1,4 @@
-// One-off regression test (no unit-test runner in this repo — run via:
-//   node --experimental-transform-types scripts/test-calendar-walk-abort-cache.mjs
-// ):
+// Run with npm run test:regressions
 // Two load-amplification defects in the full-calendar walk added 2026-07-31.
 //
 // 1. A mid-walk page failure rejected immediately but did NOT stop the other

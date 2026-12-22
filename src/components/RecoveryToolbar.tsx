@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { parseAsUtc } from '../utils/datetime';
+import { pointLabel } from '../utils/recoveryPoint';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { SnapshotItem } from '../services/snapshot';
 import './RecoveryToolbar.css';
 
@@ -123,22 +125,7 @@ function VersionDropdown({
 }
 
 function fmtSnapshotLabel(s: SnapshotItem): string {
-  if (!s.createdAt) return s.id.slice(0, 8);
-  // Backend TIMESTAMP WITHOUT TIME ZONE columns serialize as
-  // "YYYY-MM-DDTHH:MM:SS[.ffffff]" with no Z/offset. Without the
-  // suffix, `new Date(...)` interprets the string as LOCAL time,
-  // which left the version-picker label shifted by the user's tz
-  // offset (IST users saw snapshots stamped ~5.5h in the past).
-  // Treat no-tz timestamps as UTC so toLocaleString converts them
-  // to the user's local wall-clock.
-  const raw = s.createdAt;
-  const hasTz = /Z|[+-]\d{2}:?\d{2}$/.test(raw);
-  const d = new Date(hasTz ? raw : raw + 'Z');
-  if (isNaN(d.getTime())) return s.id.slice(0, 8);
-  return d.toLocaleString('en-US', {
-    month: 'short', day: 'numeric', year: 'numeric',
-    hour: 'numeric', minute: '2-digit', hour12: true,
-  });
+  return pointLabel(s.createdAt) || s.id.slice(0, 8);
 }
 
 export default function RecoveryToolbar({
@@ -183,9 +170,7 @@ export default function RecoveryToolbar({
       } else if (s.jobId) {
         key = `j:${s.jobId}`;
       } else {
-        const t = s.createdAt ? new Date(
-          /Z|[+-]\d{2}:?\d{2}$/.test(s.createdAt) ? s.createdAt : s.createdAt + 'Z'
-        ).getTime() : 0;
+        const t = parseAsUtc(s.createdAt)?.getTime() ?? 0;
         key = `t:${Math.floor(t / 60000)}`;
       }
       const prev = buckets.get(key);
@@ -193,13 +178,14 @@ export default function RecoveryToolbar({
       // the largest content type (mail) — so the dropdown label reflects
       // the run's "main" payload. Backend's newest-wins resolver still
       // expands to all siblings on selection.
-      if (!prev || (s.itemCount || 0) > (prev.itemCount || 0)) {
+      if (!prev || s.id === selectedSnapshotId ||
+          (prev.id !== selectedSnapshotId && (s.itemCount || 0) > (prev.itemCount || 0))) {
         buckets.set(key, s);
       }
     }
     return Array.from(buckets.values()).sort((a, b) => {
-      const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      const ta = parseAsUtc(a.createdAt)?.getTime() ?? 0;
+      const tb = parseAsUtc(b.createdAt)?.getTime() ?? 0;
       return tb - ta;
     });
   })();
@@ -208,12 +194,11 @@ export default function RecoveryToolbar({
   // SharePoint don't flow through the M365 content-snapshot resolver),
   // default to the newest COMPLETED snapshot so Download / Recover are
   // enabled from the first render.
+  const newestId = completed[0]?.id;
+  const selectDefault = useEffectEvent((id: string) => onSelectSnapshot(id));
   useEffect(() => {
-    if (!selectedSnapshotId && completed.length > 0) {
-      onSelectSnapshot(completed[0].id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSnapshotId, completed.length > 0 ? completed[0].id : '']);
+    if (!selectedSnapshotId && newestId) selectDefault(newestId);
+  }, [selectedSnapshotId, newestId]);
 
   const hasSnapshot = !!selectedSnapshotId;
   // Download is gated on selection by default — the user has to tick
@@ -290,7 +275,7 @@ export default function RecoveryToolbar({
           className="recovery-toolbar-btn recovery-toolbar-btn-recover"
           onClick={onRecover}
           disabled={disableRecover}
-          aria-describedby={recoverNote ? 'recovery-toolbar-note' : undefined}
+          aria-describedby={recoverNote && !downloadError ? 'recovery-toolbar-note' : undefined}
         >
           {`Recover${selectedCount > 0 ? ` (${selectedCount})` : ''}`}
         </button>

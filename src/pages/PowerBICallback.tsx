@@ -1,3 +1,5 @@
+import { CallbackStatus } from '../components/PageControls';
+import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/auth';
@@ -31,7 +33,6 @@ export default function PowerBICallback() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const handled = useRef(false);
-  const [error, setError] = useState('');
   const tenantId = searchParams.get('tenantId') || readTransition('power_bi_tenant_id');
   const serviceType = searchParams.get('serviceType') || readTransition('power_bi_service_type');
   const fallbackReturnTo = tenantId && serviceType
@@ -42,6 +43,8 @@ export default function PowerBICallback() {
     '/settings',
   );
 
+  const [error, setError] = useState(() => callbackError('power-bi', tenantId));
+
   useEffect(() => {
     if (handled.current) return;
     handled.current = true;
@@ -49,13 +52,7 @@ export default function PowerBICallback() {
     // OAuth code arrives in the URL fragment (response_mode=fragment).
     // Snapshot it and purge the URL on the same tick so the code never
     // ends up in history, Referer, or any analytics that reads location.
-    const rawHash = window.location.hash.startsWith('#')
-      ? window.location.hash.slice(1)
-      : window.location.hash;
-    const fragmentParams = new URLSearchParams(rawHash);
-    const params = fragmentParams.has('code') || fragmentParams.has('error')
-      ? fragmentParams
-      : searchParams;
+    const params = callbackParams();
     window.history.replaceState({}, '', window.location.pathname);
 
     const code = params.get('code');
@@ -69,16 +66,9 @@ export default function PowerBICallback() {
     sessionStorage.removeItem('power_bi_oauth_state');
     localStorage.removeItem('power_bi_oauth_state');
 
-    if (authError) {
-      const errorDesc = params.get('error_description') || authError;
-      setError(`Power BI connection error: ${errorDesc}`);
-      return;
-    }
+    if (authError) return;
 
-    if (!tenantId) {
-      setError('Missing tenant ID for Power BI onboarding.');
-      return;
-    }
+    if (!tenantId) return;
 
     // CSRF state validation happens server-side: the backend compares the
     // `state` we POST against the HttpOnly cookie it set when /power-bi/url
@@ -91,34 +81,21 @@ export default function PowerBICallback() {
         try {
           await authService.handlePowerBICallback(tenantId, code, state);
           navigate(returnTo);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Power BI callback error:', err);
-          setError(`Failed to connect Power BI: ${err.message}`);
+          setError(`Failed to connect Power BI: ${err instanceof Error ? err.message : String(err)}`);
         }
       })();
-    } else {
-      setError('Missing authorization code from Power BI sign-in.');
     }
-  }, [navigate, returnTo, searchParams, tenantId]);
+  }, [navigate, returnTo, tenantId]);
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title" style={{marginBottom: 24}}>Connecting Power BI...</h1>
-
-        {error ? (
-          <div style={{color: '#dc2626', fontSize: 14}}>
-            <p>{error}</p>
-            <button className="microsoft-btn" onClick={() => navigate(returnTo)} style={{marginTop: 16}}>
-              Back to Settings
-            </button>
-          </div>
-        ) : (
-          <div style={{display: 'flex', justifyContent: 'center'}}>
-            <div className="spinner-large" style={{borderTopColor: '#f59e0b'}}></div>
-          </div>
-        )}
-      </div>
-    </div>
+    <CallbackStatus
+      title="Connecting Power BI..."
+      error={error}
+      accent="#f59e0b"
+      backLabel="Back to Settings"
+      onBack={() => navigate(returnTo)}
+    />
   );
 }

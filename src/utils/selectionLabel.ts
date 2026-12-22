@@ -1,5 +1,4 @@
-// Recovery item-list counter. A folder tick resolves its ids in the background (unticks are
-// instant, see folderTicks); until every tick settles the running Set size is not the selection, so it is never shown as one.
+// A pending folder selection can change the final count. Wait for every lookup to settle.
 export interface PendingFolder {
   /** Item count from the folder row, when known. */
   count?: number;

@@ -1,0 +1,35 @@
+.history-open, .restore-history button {
+  border: 1px solid var(--tm-border, #cbd5e1);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.history-open { margin-bottom: 10px; }
+.restore-history {
+  width: min(850px, 94vw);
+  max-height: 85vh;
+  margin: auto;
+  border: 0;
+  border-radius: 12px;
+  padding: 20px;
+  background: var(--tm-surface, white);
+  color: var(--tm-text, #0f172a);
+}
+.restore-history::backdrop { background: rgb(15 23 42 / 45%); }
+.restore-history header, .restore-history .pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.restore-history button:disabled { opacity: .55; cursor: default; }
+.restore-history table { width: 100%; font-size: 13px; border-collapse: collapse; }
+.restore-history th, .restore-history td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid var(--tm-border, #cbd5e1);
+}
+.restore-history td:last-child { overflow-wrap: anywhere; }
+.restore-history caption, .restore-history .pagination { padding-block: 12px; }

@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 export type HealthStatusValue = 'healthy' | 'degraded' | 'unhealthy';
@@ -32,6 +33,6 @@ export async function getHealth(): Promise<HealthStatus> {
     cache: 'no-store',
     credentials: 'include',
   });
-  if (!res.ok) throw new Error(`Failed to fetch health: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch health');
   return res.json();
 }

@@ -87,7 +87,14 @@ export default function AddSecretModal({
     setSubmitting(true);
     setError(null);
     try {
-      let body: any;
+      let body: {
+        type: string;
+        name: string;
+        description: string | null;
+      } & (
+        | { metadata: { login: string }; payload: { password: string } }
+        | { metadata: { provider: string; keyId: string }; payload: { keyId: string }; isDefault: boolean }
+      );
       if (variant === 'login') {
         body = {
           type: loginType,
@@ -118,8 +125,8 @@ export default function AddSecretModal({
       const created = await res.json();
       if (onCreated) onCreated({ id: created.id, name: created.name, type: created.type });
       onClose();
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
     }

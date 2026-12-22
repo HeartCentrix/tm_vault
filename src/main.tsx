@@ -4,25 +4,6 @@ import './styles/global.css'
 import './styles/darkUI.css'
 import App from './App.tsx'
 
-// Bootstrap data-theme on <html> BEFORE React renders. Previously this lived
-// in <Header>'s mount effect, but full-screen routes that skip the app shell
-// (signin, OAuth callbacks, "Connecting data source…" loaders) never render
-// Header — so [data-theme="dark"] was unset and those pages flashed/stayed
-// light even when the user had dark mode on. Doing it here covers every
-// route and avoids a flash-of-wrong-theme on first paint.
-;(() => {
-  try {
-    const saved = localStorage.getItem('tm-theme')
-    const theme = (saved === 'light' || saved === 'dark')
-      ? saved
-      : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-    document.documentElement.setAttribute('data-theme', theme)
-  } catch {
-    // localStorage / matchMedia unavailable (e.g. SSR-like contexts) — leave
-    // the attribute unset; CSS falls back to light, which is the safe default.
-  }
-})()
-
 // Auth runs on an HttpOnly cookie set by the backend (so XSS can't read the
 // access token from localStorage anymore). Cross-origin fetch() drops cookies
 // by default — patch it once globally so every existing call site sends the
@@ -30,7 +11,7 @@ import App from './App.tsx'
 // allow_credentials=True with an explicit origin list, so this is safe.
 const _origFetch = window.fetch.bind(window)
 
-const _API_URL: string = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8080/api/v1'
+const _API_URL: string = import.meta.env?.VITE_API_URL || 'http://localhost:8080/api/v1'
 const _REFRESH_URL = `${_API_URL}/auth/refresh`
 const _SIGNIN_URL = `${_API_URL}/auth/microsoft/url`
 const _LOGIN_CALLBACK_URL = `${_API_URL}/auth/callback`
@@ -43,7 +24,7 @@ type RefreshOutcome = 'ok' | 'invalid' | 'transient'
 // Single-flight refresh: many concurrent 401s collapse into one /refresh.
 let _refreshInFlight: Promise<RefreshOutcome> | null = null
 
-const _emit = (name: string, detail?: any) => {
+const _emit = (name: string, detail?: unknown) => {
   try { window.dispatchEvent(new CustomEvent(name, { detail })) } catch { /* ignore */ }
 }
 

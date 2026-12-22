@@ -60,8 +60,8 @@ export default function AzurePgRecoverModal({ open, onClose, resource, snapshot 
         const data = await SnapshotService.listSnapshotFiles(snapshot.id, 1, 5000);
         if (cancelled) return;
         const dbs = (data.content || [])
-          .filter((it: any) => (it.itemType || '').toUpperCase() === 'AZURE_DB_DATABASE')
-          .map((it: any) => it.name)
+          .filter(it => (it.itemType || '').toUpperCase() === 'AZURE_DB_DATABASE')
+          .map(it => it.name)
           .filter(Boolean);
         const list = Array.from(new Set<string>(dbs));
         setSourceDbs(list);
@@ -98,7 +98,7 @@ export default function AzurePgRecoverModal({ open, onClose, resource, snapshot 
         const data = await res.json();
         const items = data.items || [];
         setTenants(items);
-        const current = items.find((t: any) => t.id === resource.tenant_id);
+        const current = items.find((t: { id: string }) => t.id === resource.tenant_id);
         setDestTenant((current?.id) || items[0]?.id || '');
       } catch { /* ignore */ }
       finally { setTenantsLoading(false); }
@@ -122,7 +122,7 @@ export default function AzurePgRecoverModal({ open, onClose, resource, snapshot 
         if (cancelled) return;
         const list: string[] = o.servers || [];
         setServers(list);
-        const meta = (resource.data || {}) as Record<string, any>;
+        const meta = (resource.data || {});
         const seed = meta.server_name && list.includes(meta.server_name)
           ? meta.server_name
           : list[0] || '';
@@ -176,8 +176,8 @@ export default function AzurePgRecoverModal({ open, onClose, resource, snapshot 
         throw new Error(t || `HTTP ${res.status}`);
       }
       onClose();
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
     }

@@ -1,3 +1,5 @@
+import { CallbackStatus } from '../components/PageControls';
+import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/auth';
@@ -28,11 +30,12 @@ export default function DatasourceCallback() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const handled = useRef(false);
-  const [error, setError] = useState('');
   const returnTo = safeInAppPath(
     searchParams.get('return_to') || readTransition('consent_return_to'),
     '/tenants',
   );
+
+  const [error, setError] = useState(() => callbackError('consent'));
 
   useEffect(() => {
     if (handled.current) return;
@@ -43,7 +46,7 @@ export default function DatasourceCallback() {
     // route this through the URL fragment. Snapshot the params and purge
     // the URL immediately so tenant id / admin_consent / state can't leak
     // via history or Referer.
-    const params = new URLSearchParams(window.location.search);
+    const params = callbackParams(true);
     window.history.replaceState({}, '', window.location.pathname);
 
     const tenant = params.get('tenant');
@@ -52,11 +55,7 @@ export default function DatasourceCallback() {
     const authError = params.get('error');
     sessionStorage.removeItem('consent_return_to');
 
-    if (authError) {
-      const errorDesc = params.get('error_description') || authError;
-      setError(`Connection error: ${errorDesc}`);
-      return;
-    }
+    if (authError) return;
 
     if (tenant && adminConsent === 'True') {
       // Admin consent was granted — call backend to store credentials and trigger discovery
@@ -65,34 +64,21 @@ export default function DatasourceCallback() {
           await authService.handleDatasourceConsentCallback(tenant, state);
           await refreshDataSources();
           navigate(returnTo);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Datasource consent callback error:', err);
-          setError(`Failed to connect data source: ${err.message}`);
+          setError(`Failed to connect data source: ${err instanceof Error ? err.message : String(err)}`);
         }
       })();
-    } else {
-      setError('Admin consent was not granted or required parameters are missing.');
     }
-  }, [navigate, returnTo, searchParams]);
+  }, [navigate, returnTo]);
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title" style={{marginBottom: 24}}>Connecting data source...</h1>
-
-        {error ? (
-          <div style={{color: '#dc2626', fontSize: 14}}>
-            <p>{error}</p>
-            <button className="microsoft-btn" onClick={() => navigate(returnTo)} style={{marginTop: 16}}>
-              Back to Data Sources
-            </button>
-          </div>
-        ) : (
-          <div style={{display: 'flex', justifyContent: 'center'}}>
-            <div className="spinner-large" style={{borderTopColor: '#D31245'}}></div>
-          </div>
-        )}
-      </div>
-    </div>
+    <CallbackStatus
+      title="Connecting data source..."
+      error={error}
+      accent="#D31245"
+      backLabel="Back to Data Sources"
+      onBack={() => navigate(returnTo)}
+    />
   );
 }

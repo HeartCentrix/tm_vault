@@ -1,6 +1,12 @@
+import { baseURL } from './origin';
 import { test, expect, type Page } from '@playwright/test';
 
-test.use({ channel: 'chrome', baseURL: process.env.E2E_URL || 'http://127.0.0.1:5189' });
+declare global {
+  interface Window {
+    sizeProbe: { active: number; peak: number; started: number };
+  }
+}
+
 const tenant = '10000000-0000-0000-0000-000000000001';
 const overview = `/tenants/${tenant}/m365/overview`;
 const fresh = { total: '2.40 GB', totalBytes: 2400, eligibleCount: 2, freshCount: 2,
@@ -16,7 +22,7 @@ async function fixture(page: Page, state: { size: Record<string, unknown>; error
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
-    const headers = { 'Access-Control-Allow-Origin': new URL(process.env.E2E_URL || 'http://127.0.0.1:5189').origin,
+    const headers = { 'Access-Control-Allow-Origin': baseURL,
       'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'content-type' };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     let data: unknown = {};
@@ -115,25 +121,38 @@ test('slow size reads do not overlap and are aborted when leaving overview', asy
   await fixture(page, { size: fresh, live: true });
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
-  let calls = 0;
-  let failed = 0;
-  page.on('requestfailed', request => { if (request.url().includes('/backup/size')) failed++; });
+  // StrictMode aborts the first mount. Count live fetches at the caller,
+  // since its aborted request can still reach Playwright's route later.
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    const probe = { active: 0, peak: 0, started: 0 };
+    window.sizeProbe = probe;
+    window.fetch = (input, init) => {
+      if (String(input).includes('/dashboard/backup/size')) {
+        probe.started++;
+        probe.peak = Math.max(probe.peak, ++probe.active);
+        init?.signal?.addEventListener('abort', () => { probe.active--; }, { once: true });
+      }
+      return original(input, init);
+    };
+  });
+  const readProbe = () => page.evaluate(() => window.sizeProbe);
   await page.route('**/dashboard/backup/size**', async route => {
-    calls++;
     await hold;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fresh) }).catch(() => {});
   });
   try {
     await page.goto(overview);
-    await expect.poll(() => calls).toBeGreaterThan(0);
-    const initialCalls = calls;
+    await expect(page.locator('.activity-tenant')).toHaveText('Mailbox');
+    const initial = await readProbe();
+    expect(initial).toMatchObject({ active: 1, peak: 1 });
+    const refresh = page.waitForResponse(r => r.url().includes('/status/24hour'));
     await page.clock.fastForward(31_000);
-    await page.clock.runFor(100);
-    expect(calls).toBe(initialCalls);
-    const beforeLeaving = failed;
+    await refresh;
+    expect(await readProbe()).toEqual(initial);
     await page.getByText('Configuration', { exact: true }).click();
     await expect(page).toHaveURL(/configuration/);
-    await expect.poll(() => failed).toBeGreaterThan(beforeLeaving);
+    await expect.poll(async () => (await readProbe()).active).toBe(0);
   } finally {
     release();
   }

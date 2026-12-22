@@ -15,7 +15,8 @@ import {
 } from '../../services/adminStorage';
 import { API } from '../../config/api';
 import './SettingsStorage.css';
-import { BackupSizeFreshness, sizeHeadline, sizeNeedsRefresh, sizeProjectionAllowed, type ProtectedSizeStats } from '../../components/BackupSizeFreshness';
+import { BackupSizeFreshness } from '../../components/BackupSizeFreshness';
+import { sizeHeadline, sizeNeedsRefresh, sizeProjectionAllowed, type ProtectedSizeStats } from '../../services/backupSize';
 
 export default function SettingsStoragePage() {
   const [status, setStatus] = useState<ToggleStatus | null>(null);
@@ -26,31 +27,36 @@ export default function SettingsStoragePage() {
 
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const refresh = async () => {
-    try {
-      const [s, bs, es] = await Promise.all([
-        AdminStorageService.status(),
-        AdminStorageService.backends(),
-        AdminStorageService.events(20),
-      ]);
-      setStatus(s);
-      setBackends(bs);
-      setEvents(es);
-      setLastUpdated(new Date());
-      // Clear any prior error once a refresh succeeds — without this,
-      // an early failure (CORS outage, transient 401) wedges the page
-      // into the error UI even after the backend recovers.
-      setError(null);
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
+  const [attempt, setAttempt] = useState(0);
+  const refresh = () => setAttempt(previous => previous + 1);
   useEffect(() => {
-    refresh();
-    const iv = setInterval(refresh, 5000);
-    return () => clearInterval(iv);
-  }, []);
+    let active = true;
+    let pending = false;
+    async function poll() {
+      if (pending) return;
+      pending = true;
+      try {
+        const [s, bs, es] = await Promise.all([
+          AdminStorageService.status(),
+          AdminStorageService.backends(),
+          AdminStorageService.events(20),
+        ]);
+        if (!active) return;
+        setStatus(s);
+        setBackends(bs);
+        setEvents(es);
+        setLastUpdated(new Date());
+        setError(null);
+      } catch (e) {
+        if (active) setError(String(e));
+      } finally {
+        pending = false;
+      }
+    }
+    void poll();
+    const iv = setInterval(poll, 5000);
+    return () => { active = false; clearInterval(iv); };
+  }, [attempt]);
 
   const targetBackend = useMemo(() => {
     if (!status) return null;

@@ -1,13 +1,14 @@
-// One-off regression test (no unit-test runner in this repo — run via:
-//   TZ=America/Phoenix node --experimental-transform-types scripts/test-dateonly-labels.mjs
-// ):
+// Run with npm run test:regressions
 // Date-only strings from the dashboard APIs ("2026-07-13") are CALENDAR
 // LABELS bucketed in the operator's timezone by the backend. JS parses
 // bare YYYY-MM-DD as UTC midnight, so rendering via toLocaleString in
 // any western timezone shifted every chart label back one day — the
 // Overview backup-size graph appeared to end at 7/12 when the API's
 // last bucket was 7/13.
-import { parseAsUtc, fmtLocal } from '../src/utils/datetime.ts';
+import { register } from 'node:module';
+process.env.TZ = 'America/Phoenix';
+register('./ts-import-hooks.mjs', import.meta.url);
+const { parseAsUtc, fmtLocal } = await import('../src/utils/datetime.ts');
 import assert from 'node:assert';
 
 assert.equal(process.env.TZ, 'America/Phoenix', 'run with TZ=America/Phoenix');

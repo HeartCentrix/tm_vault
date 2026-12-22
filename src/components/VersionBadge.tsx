@@ -39,8 +39,9 @@ export default function VersionBadge() {
   }, [open]);
 
   // Lazy-load the history the first time the popover is opened.
-  useEffect(() => {
-    if (!open || state !== 'idle' || data) return;
+  const toggle = () => {
+    setOpen(!open);
+    if (open || state === 'loading' || data) return;
     setState('loading');
     fetch('/version-history.json', { cache: 'no-cache' })
       .then((r) => {
@@ -52,7 +53,7 @@ export default function VersionBadge() {
         setState('idle');
       })
       .catch(() => setState('error'));
-  }, [open, state, data]);
+  };
 
   const earlier = data?.history?.slice(1) ?? [];
 
@@ -60,7 +61,7 @@ export default function VersionBadge() {
     <div className="version-badge-wrap" ref={ref}>
       <button
         className="version-badge"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
         title="Version & build history"
         aria-haspopup="dialog"
         aria-expanded={open}

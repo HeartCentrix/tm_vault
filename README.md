@@ -1,73 +1,45 @@
-# React + TypeScript + Vite
+# TM Vault web application
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The React client uses the API gateway for tenant management, protection policies, Recovery and Activity. For local work, keep this checkout beside the backend. Start with the synthetic browser suite. It provides its own API responses and requires no Microsoft login.
 
-Currently, two official plugins are available:
+## First checkout
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Use Node 22 and npm from the frontend directory. Start with a clean checkout without environment files. Install from the committed lockfile.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+node --version
+npm ci
+npm test
+npm run test:auth
+npm run test:regressions
+npm run lint -- --max-warnings=0
+node scripts/test-hook-order.mjs
+npm run build -- --manifest
+node scripts/check-route-bundles.mjs
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+The build includes TypeScript checks. The bundle check reads the Vite manifest and verifies that deferred pages stay out of the initial JavaScript. No live services are needed for these checks.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Browser checks
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+On a Linux host with Chromium system libraries installed, run the following once per checkout or browser version change.
+
+```bash
+npx playwright install chromium
+unset E2E_URL
+npm run test:browser
 ```
+
+Playwright starts Vite on loopback port 5189 and stops it after testing. Its configuration explicitly lists synthetic suites. If Chromium reports missing system libraries, use the dependency installation step in [.github/workflows/frontend.yml](.github/workflows/frontend.yml) on a disposable runner. Leave the port free and avoid concurrent runs in the same workspace.
+
+## Interactive development
+
+```bash
+VITE_API_URL=http://localhost:8080/api/v1 npm run dev -- --host 127.0.0.1
+```
+
+This serves the UI. For authenticated flows, point it only at a separately provisioned development gateway. Register the exact UI origin for CORS and callback URLs. Browser requests use cookies. Keep secrets out of Vite variables, the browser bundle and screenshots. Restart Vite after changing its environment and rebuild for deployment.
+
+See the [UI and gateway map](UI_API.md) for the page inventory and request owners.
+
+The route registry is [App.tsx](src/App.tsx). Gateway paths live in [api.ts](src/config/api.ts). Keep the [recovery fixture](src/services/recovery.contract.json) synchronized with the backend fixture in `tests/fixtures`. Compare both checkouts with the backend release diagnostic before pairing builds.

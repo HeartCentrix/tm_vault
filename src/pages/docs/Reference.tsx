@@ -15,13 +15,15 @@ type Props = {
 };
 
 export function Reference({ file }: Props) {
+  return <ReferenceContent key={file} file={file} />;
+}
+
+function ReferenceContent({ file }: Props) {
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let abort = false;
-    setHtml(null);
-    setError(null);
     fetch(`/docs-reference/${file}`)
       .then(async r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);

@@ -106,11 +106,7 @@
 }
 
 /* Loading */
-.loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+.configuration-page .loading-container {
   min-height: 400px;
   gap: 16px;
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useEffectEvent, useCallback } from 'react';
 import type { SnapshotItem, ResourceWithBackups } from '../services/snapshot';
 import { API } from '../config/api';
 import { fmtLocal } from '../utils/datetime';
@@ -74,16 +74,13 @@ export default function AzureDbRecoverModal({
   // back-compat with callers; the Destination tenant is now picked
   // from the /azure/tenants list below.
   void _tenantDomain;
-  const meta = (resource.data || {}) as Record<string, any>;
+  const meta = (resource.data || {});
 
   // Pre-fill base — the DB name defaults to `<original>-<6 alphas>`
   // so the user doesn't clobber the source by accident. The suffix is
   // regenerated on every modal open (see the open-effect below), not
   // memoised, so consecutive restores don't reuse the same name.
-  const dbBase = useMemo(
-    () => String(meta.database_name || resource.external_id || 'restored-db'),
-    [resource.id],
-  );
+  const dbBase = String(meta.database_name || resource.external_id || 'restored-db');
 
   // Destination tenant / subscription / RG / location / server are all
   // dropdowns sourced from the backend so the user can only pick a
@@ -133,21 +130,23 @@ export default function AzureDbRecoverModal({
   // can show "qfion.com" instead of a tenant GUID.
   useEffect(() => {
     if (!open) return;
+    const controller = new AbortController();
     setTenantsLoading(true);
     (async () => {
       try {
-        const res = await fetch(`${API.BASE_URL}/azure/tenants`);
+        const res = await fetch(`${API.BASE_URL}/azure/tenants`, { signal: controller.signal });
         if (!res.ok) return;
         const data = await res.json();
+        if (controller.signal.aborted) return;
         const items = data.items || [];
         setTenants(items);
-        const current = items.find((t: any) => t.id === resource.tenant_id);
+        const current = items.find((t: { id: string }) => t.id === resource.tenant_id);
         setDestTenant((current?.id) || items[0]?.id || '');
       } catch { /* ignore */ }
-      finally { setTenantsLoading(false); }
+      finally { if (!controller.signal.aborted) setTenantsLoading(false); }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+    return () => controller.abort();
+  }, [open, resource.tenant_id]);
 
   // Reset the cascade state to the source resource's values whenever
   // the chosen tenant changes. The fetch effect below then runs with
@@ -158,7 +157,7 @@ export default function AzureDbRecoverModal({
   // lowercase-no-spaces form before matching against AZURE_REGIONS.
   const sourceLocationRaw =
     meta.location || meta.azure_region ||
-    (resource as any).azure_region || '';
+    resource.azure_region || '';
   const sourceLocation = String(sourceLocationRaw).toLowerCase().replace(/\s+/g, '');
   const sourceSubscription = meta.subscription_id || meta.azure_subscription_id || '';
   const sourceResourceGroup = meta.resource_group || meta.azure_resource_group || '';
@@ -169,8 +168,9 @@ export default function AzureDbRecoverModal({
     setResourceGroup(sourceResourceGroup);
     setLocation(sourceLocation);
     setServer(meta.server_name || '');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, destTenant]);
+  }, [open, destTenant, sourceSubscription, sourceResourceGroup, sourceLocation, meta.server_name]);
+
+  const currentServer = useEffectEvent(() => server);
 
   // Cascading discovery — re-runs whenever any narrower filter
   // changes. Subscriptions are always full (visible to the SP);
@@ -198,8 +198,8 @@ export default function AzureDbRecoverModal({
         setOpts(o);
         // Snap each pick to the first available option when the
         // current value isn't in the (possibly-narrower) new list.
-        const subIds: string[] = (o.subscriptions || []).map((s: any) => s.id);
-        const locNames: string[] = (o.locations || []).map((l: any) => l.name);
+        const subIds: string[] = (o.subscriptions || []).map((s: { id: string }) => s.id);
+        const locNames: string[] = (o.locations || []).map((l: { name: string }) => l.name);
         const rgList: string[] = o.resourceGroups || [];
         const srvObjs: Array<{ name: string; resourceGroup: string; location: string }> = o.servers || [];
         const srvNames: string[] = srvObjs.map(s => s.name);
@@ -209,6 +209,7 @@ export default function AzureDbRecoverModal({
         // Server picks from location-filtered list. When the chosen
         // server changes, snap the RG to the server's actual RG so
         // the "new DB lands here" value matches reality.
+        const server = currentServer();
         const nextServerName = server && srvNames.includes(server)
           ? server
           : (srvNames[0] || '');
@@ -228,8 +229,7 @@ export default function AzureDbRecoverModal({
       finally { if (!cancelled) setOptsLoading(false); }
     })();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, destTenant, subscription, resourceGroup, location]);
+  }, [open, destTenant, subscription, resourceGroup, location, resource.kind]);
 
   // Secret dropdown sources its options from tenant secrets filtered by
   // the login flavor matching the resource kind. Refreshed when the
@@ -244,7 +244,7 @@ export default function AzureDbRecoverModal({
       );
       if (!res.ok) return;
       const data = await res.json();
-      setSecrets((data.items || []).map((s: any) => ({ id: s.id, name: s.name, type: s.type })));
+      setSecrets((data.items || []).map((s: { id: string; name: string; type: string }) => ({ id: s.id, name: s.name, type: s.type })));
     } catch { /* ignore */ }
   }, [resource.tenant_id, loginType]);
 
@@ -304,8 +304,8 @@ export default function AzureDbRecoverModal({
         throw new Error(t || `HTTP ${res.status}`);
       }
       onClose();
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
     }

@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 // API endpoints for tenants / data sources
 import { API } from '../config/api';
 
@@ -17,8 +18,8 @@ export async function getDataSources(): Promise<DataSourceType[]> {
 
   fetchPromise = (async () => {
     const res = await fetch(API.TENANTS.LIST);
-    if (!res.ok) throw new Error(`Failed to fetch data sources: ${res.statusText}`);
-    const tenants: any[] = await res.json();
+    if (!res.ok) throw await apiError(res, 'Failed to fetch data sources');
+    const tenants: Array<{ id: string; displayName: string; type: string; status: string }> = await res.json();
     const sources: DataSourceType[] = [];
     for (const t of tenants) {
       const types = mapType(t.type);

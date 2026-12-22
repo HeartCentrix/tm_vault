@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 export interface TenantInfo {
@@ -8,13 +9,13 @@ export interface TenantInfo {
 
 export async function getTenantInfo(tenantId: string): Promise<TenantInfo> {
   const res = await fetch(API.TENANTS.INFO(tenantId));
-  if (!res.ok) throw new Error(`Failed to fetch tenant info: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch tenant info');
   return res.json();
 }
 
 export async function downloadUsageReport(tenantId: string, tenantName: string): Promise<void> {
   const res = await fetch(API.TENANTS.USAGE_REPORT(tenantId));
-  if (!res.ok) throw new Error(`Failed to download usage report: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to download usage report');
   
   const blob = await res.blob();
   const url = window.URL.createObjectURL(blob);

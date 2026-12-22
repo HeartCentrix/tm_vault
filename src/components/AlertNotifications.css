@@ -1,0 +1,36 @@
+.notification-settings {
+  display: grid;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+.notification-controls {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.notification-controls :is(div, h3), .notification-settings label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  margin-block: .5rem;
+}
+.notification-controls label {
+  text-transform: capitalize;
+}
+.notification-settings :is(button, select, input:not([type=checkbox])) {
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding: .5rem .75rem;
+  border: 1px solid #8996a9;
+  background: inherit;
+  color: inherit;
+  border-radius: .375rem;
+}
+.notification-settings input[type=email] { width: min(100%, 26rem); }
+.notification-settings button {
+  background: #1852a3;
+  color: white;
+  cursor: pointer;
+}
+.notification-settings button:disabled { opacity: .65; cursor: wait; }

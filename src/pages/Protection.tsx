@@ -1,9 +1,9 @@
-import { useState, useRef, useEffect, useMemo, useCallback, Fragment } from 'react';
+import { Pagination } from '../components/PageControls';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, Fragment } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getResources, resourceMatchesQuery, type ResourceItem, type ResourceListResponse, assignPolicy, unassignPolicy, bulkAssignPolicy, bulkAssignPolicyByFilter, triggerBackup, triggerDiscovery, backupUserWithDiscovery } from '../services/resource';
 import { buildBulkFilter, selectAllBannerState } from '../utils/bulkSelection';
-import { getSlaPolicies, type SlaPolicy } from '../services/sla';
-// import { SnapshotService, type SnapshotItem as SnapshotListItem } from '../services/snapshot';
+import { getSlaPoliciesPage, type SlaPolicy } from '../services/sla';
 import { usePersistentTab } from '../hooks/usePersistentTab';
 import { fmtLocalDate, fmtLocalTime, parseAsUtc } from '../utils/datetime';
 import { prettifyEnumLabel } from '../utils/display';
@@ -42,6 +42,16 @@ const azureTabs: { key: ResourceTab; label: string }[] = [
   { key: 'sql-databases', label: 'Azure SQL databases' },
   { key: 'postgresql-servers', label: 'Azure PostgreSQL servers' },
 ];
+
+const LIVE_BACKUP_STATES = new Set(['RUNNING', 'QUEUED', 'DISPATCHED', 'PENDING', 'RETRYING', 'CANCELLING']);
+
+function backupRestriction(row: ResourceItem): string | undefined {
+  if (LIVE_BACKUP_STATES.has(row.last_backup_status ?? '')) return 'A backup is already running for this resource';
+  if (row.deleted || row.status === 'pending_deletion') return 'This resource is pending deletion.';
+  if (row.status === 'inaccessible') return 'Restore access and run discovery before backing up this resource.';
+  if (row.status === 'suspended') return 'Resume this resource before starting a backup.';
+  if (!row.protections?.[0]?.policy_id) return 'Assign an SLA policy before triggering backup';
+}
 
 function formatSize(bytes: number): string {
   if (!bytes || bytes === 0) return '0 GB';
@@ -151,7 +161,8 @@ function getPolicyCoverageWarning(resource: ResourceItem, policy?: SlaPolicy): s
   return `Scheduled backups will skip this resource because '${policy.name}' does not include ${rule.workloadLabel}.`;
 }
 
-function SlaCell({ resource, policies, onChange, onSettings }: {
+function SlaCell({ resource, policies, onChange, onSettings, disabled }: {
+  disabled: boolean;
   resource: ResourceItem;
   policies: SlaPolicy[];
   onChange: (resourceId: string, policyId: string) => void;
@@ -173,8 +184,8 @@ function SlaCell({ resource, policies, onChange, onSettings }: {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  useEffect(() => {
-    if (open && ref.current) {
+  const toggleMenu = () => {
+    if (!open && ref.current) {
       const rect = ref.current.getBoundingClientRect();
       const menuHeight = 320; // approximate max height of SLA menu
       const spaceBelow = window.innerHeight - rect.bottom;
@@ -184,11 +195,12 @@ function SlaCell({ resource, policies, onChange, onSettings }: {
         : { top: rect.bottom + 4, left: rect.left }
       );
     }
-  }, [open]);
+    setOpen(!open);
+  };
 
   return (
     <div className="sla-dropdown" ref={ref}>
-      <button className={`sla-header ${!isProtected ? 'not-protected' : ''}`} onClick={() => setOpen(!open)}>
+      <button disabled={disabled} className={`sla-header ${!isProtected ? 'not-protected' : ''}`} onClick={toggleMenu}>
         {!isProtected && (
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="sla-header-icon-left">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -196,7 +208,7 @@ function SlaCell({ resource, policies, onChange, onSettings }: {
           </svg>
         )}
         <span className="sla-header-text">
-          {isProtected ? selected?.name : 'Not protected'}
+          {isProtected ? selected?.name ?? 'Assigned policy' : 'Not protected'}
         </span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="sla-header-icon-right">
           <polyline points="6 9 12 15 18 9" />
@@ -236,6 +248,11 @@ function SlaCell({ resource, policies, onChange, onSettings }: {
 
 export default function Protection() {
   const { tenantId, serviceType } = useParams<{ tenantId: string; serviceType: string }>();
+  return <ProtectionScope key={JSON.stringify([tenantId, serviceType])} />;
+}
+
+function ProtectionScope() {
+  const { tenantId, serviceType } = useParams<{ tenantId: string; serviceType: string }>();
   const navigate = useNavigate();
   const tabs = serviceType === 'azure' ? azureTabs : m365Tabs;
   const tabKeys = tabs.map(t => t.key) as ResourceTab[];
@@ -255,6 +272,8 @@ export default function Protection() {
   // Total rows matching the current view across ALL pages (item_number)
   // — drives the "Select all N matching" offer.
   const [totalItems, setTotalItems] = useState(0);
+  const [policyLoadFailed, setPolicyLoadFailed] = useState(false);
+  const [policyRetry, setPolicyRetry] = useState(0);
   const [policies, setPolicies] = useState<SlaPolicy[]>([]);
 
   // Gmail-style select-all-across-pages. When true, the selection is the
@@ -270,7 +289,7 @@ export default function Protection() {
   // resources; nothing is written until the user confirms. Mandatory —
   // policyId '' is bulk-UNASSIGN, and a mis-click must not silently strip
   // protection at scale.
-  const [confirmBulk, setConfirmBulk] = useState<{ policyId: string; policyName: string; matched: number } | null>(null);
+  const [confirmBulk, setConfirmBulk] = useState<{ policyId: string; policyName: string; matched: number; targetCount: number; scopeToken: string } | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const bulkModalRef = useRef<HTMLDialogElement>(null);
   // Read inside the modal's keydown listener without re-binding it on
@@ -281,16 +300,8 @@ export default function Protection() {
   const [resourceFilter, setResourceFilter] = useState<string | null>(null);
   const [sizeFilter, setSizeFilter] = useState<string | null>(null); // 'all' | 'top_total' | 'top_7d' | 'top_30d' | 'top_365d'
   const [slaFilter, setSlaFilter] = useState<string | null>(null);
-  // Server-side SLA filter param: the UI stores the policy NAME, the API
-  // filters by policy UUID ('none' = unprotected). Client-side filtering
-  // over the fetched page broke once 4,204 newly-discovered SharePoint
-  // sites pushed every SLA'd resource out of the newest-first window
-  // (2026-07-15: "Gold" filter matched nothing).
-  const slaParam = useMemo(() => {
-    if (!slaFilter) return undefined;
-    if (slaFilter === 'Not protected') return 'none';
-    return policies.find(p => p.name === slaFilter)?.id;
-  }, [slaFilter, policies]);
+  // Keep the UUID even when names collide or the policy list refreshes.
+  const slaParam = slaFilter ?? undefined;
 
   const [showSlaDropdown, setShowSlaDropdown] = useState(false);
   const slaDropdownRef = useRef<HTMLDivElement>(null);
@@ -429,8 +440,25 @@ export default function Protection() {
 
   useEffect(() => {
     if (!tenantId) return;
-    getSlaPolicies(tenantId, serviceType === 'azure' ? 'azure' : 'm365').then(setPolicies).catch(console.error);
-  }, [tenantId, serviceType]);
+    let cancelled = false;
+    const loadPolicies = async () => {
+      const choices = new Map<string, SlaPolicy>();
+      let offset = 0;
+      while (!cancelled) {
+        const result = await getSlaPoliciesPage(tenantId, serviceType === 'azure' ? 'azure' : 'm365',
+          { limit: 100, offset });
+        if (cancelled) return;
+        for (const policy of result.items) choices.set(policy.id, policy);
+        offset += result.items.length;
+        if (offset >= result.total) break;
+        if (!result.items.length) throw new Error('Incomplete policy list');
+      }
+      setPolicyLoadFailed(false);
+      setPolicies([...choices.values()]);
+    };
+    loadPolicies().catch(() => { if (!cancelled) setPolicyLoadFailed(true); });
+    return () => { cancelled = true; };
+  }, [tenantId, serviceType, policyRetry]);
 
   useEffect(() => {
     if (!tenantId) return;
@@ -566,14 +594,13 @@ export default function Protection() {
   // dividing item_number by 50. That is why one query rendered as
   // "1 / 563", then "1 / 15", then "1 / 1", and why clicking next gave
   // "2 / 1". PAGE_SIZE is now the only size any caller can pass.
-  const IN_FLIGHT_STATUSES = useMemo(() => new Set(['RUNNING', 'QUEUED', 'DISPATCHED']), []);
   // Read inside the interval callback rather than through the dep array:
   // the poll writes `resources`, so listing `resources` as a dependency
   // tore the interval down and recreated it on every single response (and
   // on every optimistic SLA edit), which reset the 8-second countdown and
   // could starve the poll entirely on a busy list.
   const anyLive = resources.some(
-    r => !!r.last_backup_status && IN_FLIGHT_STATUSES.has(r.last_backup_status),
+    r => !!r.last_backup_status && LIVE_BACKUP_STATES.has(r.last_backup_status),
   );
   const anyLiveRef = useRef(anyLive);
   useEffect(() => { anyLiveRef.current = anyLive; }, [anyLive]);
@@ -648,26 +675,8 @@ export default function Protection() {
   const sortedResources = useMemo(() => {
     let filtered = [...filteredResources];
 
-    // SLA filter — belt-and-braces over the server's own `sla` param.
-    //
-    // Named-policy filtering maps NAME -> id through `policies`. Until
-    // that request lands `policies` is [], so every row failed the
-    // predicate and the table rendered "No resources found." while the
-    // indicator still said "1 / 12" — a row set that disagreed with the
-    // page count for as long as the policy fetch took. slaParam is
-    // likewise undefined in that window, so the server has not filtered
-    // either: the honest thing is to show the unfiltered page rather
-    // than an empty one. 'Not protected' needs no lookup and still
-    // filters immediately.
-    if (slaFilter === 'Not protected') {
-      filtered = filtered.filter(r => !r.protections || r.protections.length === 0 || !r.protections[0]?.policy_id);
-    } else if (slaFilter && policies.length > 0) {
-      filtered = filtered.filter(r => {
-        const policyId = r.protections?.[0]?.policy_id;
-        if (!policyId) return false;
-        const policy = policies.find(p => p.id === policyId);
-        return policy?.name === slaFilter;
-      });
+    if (slaFilter) {
+      filtered = filtered.filter(r => (r.protections?.[0]?.policy_id || 'none') === slaFilter);
     }
 
     // Tie-break only — never the primary key of the default view.
@@ -705,7 +714,7 @@ export default function Protection() {
       if (delta !== 0) return delta;
       return byName(a, b);
     });
-  }, [filteredResources, sizeFilter, slaFilter, policies]);
+  }, [filteredResources, sizeFilter, slaFilter]);
 
   // Search is server-paginated now (page, 50) exactly like the unfiltered
   // list, so the page the server returned IS the page to render — slicing
@@ -761,24 +770,7 @@ export default function Protection() {
     setSelectedResources(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
   };
 
-  const handleSlaChange = async (resourceId: string, policyId: string) => {
-    try {
-      if (policyId) await assignPolicy(resourceId, policyId);
-      else await unassignPolicy(resourceId);
-      setResources(prev => prev.map(r =>
-        r.id === resourceId ? { ...r, protections: policyId ? [{ policy_id: policyId }] : null } : r
-      ));
-    } catch (err) {
-      console.error('Failed to update SLA:', err);
-    }
-  };
-
-  // Re-pull the current page after a filter-path bulk write — the rows'
-  // protections changed server-side, and unlike the id path there is no
-  // local list to patch optimistically. Returns whether the refresh
-  // landed: the caller just WROTE, so a failed follow-up read means the
-  // table still shows pre-write protections and the caller must say so
-  // instead of leaving an unqualified success banner over stale rows.
+  // Writes can change linked rows, totals, pages and membership of an SLA filter.
   const refetchCurrentView = useCallback(async (): Promise<boolean> => {
     if (!tenantId) return true; // nothing rendered, nothing to be stale
     try {
@@ -787,13 +779,44 @@ export default function Protection() {
         tenantId, activeTab, page, PAGE_SIZE, searchQuery,
         slaParam, resourceFilter || undefined, serviceType,
       );
-      applyListResponse(seq, data);
-      return true;
+      return applyListResponse(seq, data);
     } catch (err) {
       console.error(err);
       return false;
     }
   }, [tenantId, activeTab, page, searchQuery, slaParam, resourceFilter, serviceType, beginListRequest, applyListResponse]);
+
+  const currentView = useRef(refetchCurrentView);
+  useLayoutEffect(() => {
+    currentView.current = refetchCurrentView;
+    // Retire reads already in flight before a tab, filter or page changed.
+    appliedRef.current = issuedRef.current;
+  }, [refetchCurrentView]);
+
+  const refreshAssignment = async (message: string) => {
+    const refreshed = await currentView.current();
+    if (currentView.current !== refetchCurrentView) return;
+    setBulkNotice(refreshed ? { kind: 'success', text: message } : {
+      kind: 'info', text: message + ' The table may show outdated protection. Reload the page to verify.',
+    });
+  };
+
+  const handleSlaChange = async (resourceId: string, policyId: string) => {
+    if (bulkBusy) return;
+    setBulkBusy(true);
+    setBulkNotice(null);
+    try {
+      if (policyId) await assignPolicy(resourceId, policyId);
+      else await unassignPolicy(resourceId);
+      await refreshAssignment(policyId ? 'SLA assigned.' : 'Protection removed.');
+    } catch (err) {
+      if (currentView.current === refetchCurrentView) {
+        setBulkNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Could not update protection.' });
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const currentBulkFilter = useCallback(() => {
     if (!tenantId) return null;
@@ -808,6 +831,7 @@ export default function Protection() {
   }, [tenantId, activeTab, serviceType, searchQuery, resourceFilter, slaParam]);
 
   const handleBulkSlaAssign = async (policyId: string) => {
+    if (bulkBusy) return;
     setBulkNotice(null);
 
     // ---- Select-all-matching: server-side FILTER path. ----
@@ -821,8 +845,10 @@ export default function Protection() {
         setBulkNotice({ kind: 'error', text: 'Select all matching is not available for this view.' });
         return;
       }
+      setBulkBusy(true);
       try {
         const dry = await bulkAssignPolicyByFilter(filter, policyId, true);
+        if (currentView.current !== refetchCurrentView) return;
         if (dry.matched === 0) {
           // Exit select-all mode too: leaving it on kept the "All N
           // matching resources are selected" banner (with a stale
@@ -832,13 +858,20 @@ export default function Protection() {
           setBulkNotice({ kind: 'info', text: 'No resources match the current filters — nothing to change.' });
           return;
         }
+        if (!dry.dryRun || !dry.scopeToken || dry.targetCount == null) {
+          throw new Error('The server did not confirm the selection. Refresh and preview again.');
+        }
         setConfirmBulk({
+          scopeToken: dry.scopeToken, targetCount: dry.targetCount,
           policyId,
           policyName: policyId ? (policies.find(p => p.id === policyId)?.name || 'SLA policy') : '',
           matched: dry.matched,
         });
       } catch (err) {
+        if (currentView.current !== refetchCurrentView) return;
         setBulkNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+      } finally {
+        setBulkBusy(false);
       }
       return;
     }
@@ -860,29 +893,26 @@ export default function Protection() {
       });
       return;
     }
+    setBulkBusy(true);
+    setShowSlaDropdown(false);
     try {
       const result = await bulkAssignPolicy(targets, policyId);
-      // Update local state
-      setResources(prev => prev.map(r =>
-        targets.includes(r.id)
-          ? { ...r, protections: policyId ? [{ policy_id: policyId }] : null }
-          : r
-      ));
-      setSelectedResources([]);
-      setShowSlaDropdown(false);
+      if (currentView.current === refetchCurrentView) setSelectedResources([]);
       const parts = [policyId
         ? `Assigned ${result.assigned} resource(s).`
-        : `Removed protection from ${result.assigned} resource(s).`];
+        : `Removed protection from ${result.unassigned ?? result.assigned} resource(s).`];
       const notFound = result.not_found?.length || 0;
       if (notFound > 0) parts.push(`${notFound} skipped (no longer found).`);
       if (skippedStale > 0) parts.push(`${skippedStale} skipped (no longer on this page).`);
-      setBulkNotice({ kind: 'success', text: parts.join(' ') });
+      await refreshAssignment(parts.join(' '));
     } catch (err) {
-      setShowSlaDropdown(false);
+      if (currentView.current !== refetchCurrentView) return;
       setBulkNotice({
         kind: 'error',
         text: `Failed to update SLA: ${err instanceof Error ? err.message : String(err)}`,
       });
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -890,7 +920,7 @@ export default function Protection() {
   // request is sent.
   const executeBulkByFilter = async () => {
     if (!confirmBulk || bulkBusy) return;
-    const { policyId, policyName, matched: confirmedCount } = confirmBulk;
+    const { policyId, policyName, scopeToken } = confirmBulk;
     const filter = currentBulkFilter();
     if (!filter) {
       setConfirmBulk(null);
@@ -898,37 +928,17 @@ export default function Protection() {
     }
     setBulkBusy(true);
     try {
-      const result = await bulkAssignPolicyByFilter(filter, policyId, false);
-      setConfirmBulk(null);
-      setSelectAllMatching(false);
-      setSelectedResources([]);
-      const parts = [policyId
+      const result = await bulkAssignPolicyByFilter(filter, policyId, false, scopeToken);
+      if (currentView.current === refetchCurrentView) {
+        setConfirmBulk(null);
+        setSelectAllMatching(false);
+        setSelectedResources([]);
+      }
+      await refreshAssignment(policyId
         ? `Assigned ${policyName} to ${result.assigned} resource(s).`
-        : `Removed protection from ${result.assigned} resource(s).`];
-      // The filter is re-resolved server-side at apply time, so the match
-      // set can drift between the dry-run count the user confirmed and
-      // what was actually written (a discovery run landing, another
-      // admin's edits). Surface the drift whenever the counts disagree —
-      // a true pre-write guard (send expectedMatched, backend 409s on
-      // mismatch) needs the backend contract and is flagged there.
-      if (result.matched !== confirmedCount) {
-        parts.push(
-          `Note: the set of matching resources changed while you were confirming (${confirmedCount} when the dialog opened, ${result.matched} when applied).`,
-        );
-      }
-      const successText = parts.join(' ');
-      setBulkNotice({ kind: 'success', text: successText });
-      // A write just happened; if this read fails the table still shows
-      // pre-write protections — downgrade the banner rather than leave
-      // stale coverage under an unqualified success message.
-      const refreshed = await refetchCurrentView();
-      if (!refreshed) {
-        setBulkNotice({
-          kind: 'info',
-          text: `${successText} The table could not be refreshed and may show outdated protection — use Refresh.`,
-        });
-      }
+        : `Removed protection from ${result.unassigned ?? result.assigned} resource(s).`);
     } catch (err) {
+      if (currentView.current !== refetchCurrentView) return;
       setConfirmBulk(null);
       setBulkNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -938,7 +948,7 @@ export default function Protection() {
 
   const handleBackupNow = async (resource: ResourceItem) => {
     const resourceId = resource.id;
-    if (backingUp[resourceId] || discovering.has(resourceId)) return; // Already pending
+    if (backupRestriction(resource) || backingUp[resourceId] || discovering.has(resourceId)) return; // Already pending
     const triggeredAt = new Date().toISOString();
     setBackingUp(prev => ({ ...prev, [resourceId]: triggeredAt }));
 
@@ -957,7 +967,9 @@ export default function Protection() {
         await triggerBackup(resourceId);
       }
     } catch (err) {
-      console.error('Failed to trigger backup:', err);
+      if (currentView.current === refetchCurrentView) {
+        setBulkNotice({ kind: 'error', text: err instanceof Error ? err.message : 'Could not start the backup.' });
+      }
       setBackingUp(prev => { const n = { ...prev }; delete n[resourceId]; return n; });
     }
   };
@@ -1056,25 +1068,8 @@ export default function Protection() {
             <svg className="search-icon" viewBox="0 0 15 15" fill="none" stroke="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M8.5 8.5L10.5 10.5M7 9.5C5.61929 9.5 4.5 8.38071 4.5 7C4.5 5.61929 5.61929 4.5 7 4.5C8.38071 4.5 9.5 5.61929 9.5 7C9.5 8.38071 8.38071 9.5 7 9.5Z" /></svg>
           </div>
           <div className="action-buttons">
-            {/*}
-            <div className="action-btn-wrapper" style={{ position: 'relative' }}>
-              <button
-                className="action-btn"
-                disabled={selectedResources.length === 0 || hasUnprotectedSelected}
-                onClick={handleBatchBackup}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 14, height: 14 }}><polygon points="5 3 19 12 5 21 5 3" /></svg>
-                Backup now{selectedResources.length > 0 ? ` (${selectedResources.length})` : ''}
-              </button>
-              {hasUnprotectedSelected && selectedResources.length > 0 && (
-                <div className="tooltip-box">
-                  Resources that are not protected can't get data backups
-                </div>
-              )}
-              </div>
-              */}
             <div className="sla-assign-wrapper" ref={slaDropdownRef} style={{ position: 'relative' }}>
-              <button className="action-btn" disabled={!selectAllMatching && selectedResources.length === 0} onClick={() => setShowSlaDropdown(!showSlaDropdown)}>
+              <button className="action-btn" disabled={bulkBusy || (!selectAllMatching && selectedResources.length === 0)} onClick={() => setShowSlaDropdown(!showSlaDropdown)}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 14, height: 14 }}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
                 Assign SLA{selectAllMatching ? ` (${totalItems})` : selectedResources.length > 0 ? ` (${selectedResources.length})` : ''}
               </button>
@@ -1139,9 +1134,9 @@ export default function Protection() {
                     <div className={`filter-section-header ${slaFilter === null ? 'active' : ''}`} onClick={() => setSlaFilter(null)}>
                       <span className="section-check" style={{ visibility: slaFilter === null ? 'visible' : 'hidden' }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width: 16, height: 16 }}><polyline points="20 6 9 17 4 12" /></svg></span>All SLAs
                     </div>
-                    {['Not protected', ...policies.map(p => p.name)].map(sla => (
+                    {[{ id: 'none', name: 'Not protected' }, ...policies].map(({ id: sla, name }) => (
                       <div key={sla} className={`filter-section-item ${slaFilter === sla ? 'active' : ''}`} onClick={() => setSlaFilter(sla)}>
-                        <span className="section-check" style={{ visibility: slaFilter === sla ? 'visible' : 'hidden' }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width: 16, height: 16 }}><polyline points="20 6 9 17 4 12" /></svg></span>{sla}
+                        <span className="section-check" style={{ visibility: slaFilter === sla ? 'visible' : 'hidden' }}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ width: 16, height: 16 }}><polyline points="20 6 9 17 4 12" /></svg></span>{name}
                       </div>
                     ))}
                   </div>
@@ -1162,16 +1157,18 @@ export default function Protection() {
             </button>
           </div>
         </div>
-        <div className="pagination">
-          <button className="pagination-btn" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}><polyline points="15 18 9 12 15 6" /></svg></button>
-          <span className="pagination-page">{page} / {totalPages || 1}</span>
-          <button className="pagination-btn" disabled={page >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}><polyline points="9 18 15 12 9 6" /></svg></button>
-        </div>
+        <Pagination compact label="Resources" onPageChange={setPage} page={page} totalPages={totalPages} />
       </div>
 
       <div className="resources-table-container">
         {/* Bulk SLA result / status. Dismissible; errors used to die in
             console.error and the page gave no sign anything happened. */}
+        {policyLoadFailed && (
+          <div role="alert" className="bulk-notice error">
+            SLA policies could not be loaded.
+            <button type="button" onClick={() => setPolicyRetry(n => n + 1)}>Retry policies</button>
+          </div>
+        )}
         {bulkNotice && (
           <output className={`bulk-notice ${bulkNotice.kind}`} role={bulkNotice.kind === 'error' ? 'alert' : undefined}>
             <span>{bulkNotice.text}</span>
@@ -1196,7 +1193,7 @@ export default function Protection() {
             return (
               <div className="selectall-banner" role="status">
                 <span>All {displayedResources.length} on this page are selected.</span>
-                <button type="button" className="selectall-link" onClick={() => setSelectAllMatching(true)}>
+                <button type="button" className="selectall-link" disabled={bulkBusy} onClick={() => setSelectAllMatching(true)}>
                   Select all {totalItems} matching
                 </button>
               </div>
@@ -1208,7 +1205,7 @@ export default function Protection() {
                 <span>All {totalItems} matching resources are selected.</span>
                 <button
                   type="button"
-                  className="selectall-link"
+                  className="selectall-link" disabled={bulkBusy}
                   onClick={() => { setSelectAllMatching(false); setSelectedResources([]); }}
                 >
                   Clear selection
@@ -1229,7 +1226,7 @@ export default function Protection() {
                 type="checkbox"
                 checked={displayedResources.length > 0 && (selectAllMatching || selectedResources.length === displayedResources.length)}
                 onChange={toggleSelectAll}
-                disabled={displayedResources.length === 0}
+                disabled={bulkBusy || displayedResources.length === 0}
                 aria-label={`Select all ${displayedResources.length} resources on this page`}
               /></th>
               <th>Resources <span className="th-icon"></span></th>
@@ -1251,11 +1248,8 @@ export default function Protection() {
                 ? `No M365 license — can't back up: ${unbackable.map(w => w.workload).join(', ')}. `
                   + `Backup resumes automatically once a license is assigned.`
                 : '';
-              const backupButtonTitle = !resource.protections?.[0]?.policy_id
-                ? 'Assign an SLA policy before triggering backup'
-                : coverageWarning
-                  ? `${coverageWarning} Manual backup still runs.`
-                  : '';
+              const restricted = backupRestriction(resource);
+              const backupButtonTitle = restricted ?? (coverageWarning ? `${coverageWarning} Manual backup still runs.` : '');
 
               return (
               <tr key={resource.id}>
@@ -1263,6 +1257,7 @@ export default function Protection() {
                   <label className="checkbox-label">
                     <input
                       type="checkbox"
+                      disabled={bulkBusy}
                       checked={selectAllMatching || selectedResources.includes(resource.id)}
                       onChange={() => toggleSelect(resource.id)}
                       aria-label={`Select ${resource.name || 'unnamed resource'}`}
@@ -1308,7 +1303,7 @@ export default function Protection() {
                   </div>
                 </td>
                 <td className="sla-cell">
-                  <SlaCell resource={resource} policies={policies} onChange={handleSlaChange} onSettings={() => navigate(`/tenants/${tenantId}/${serviceType}/protection/settings`)} />
+                  <SlaCell disabled={bulkBusy} resource={resource} policies={policies} onChange={handleSlaChange} onSettings={() => navigate(`/tenants/${tenantId}/${serviceType}/protection/settings`)} />
                   {coverageWarning && (
                     <div className="sla-coverage-warning" title={coverageWarning}>
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1346,8 +1341,7 @@ export default function Protection() {
                     // worker hasn't picked the message up yet. The
                     // "In Progress" state only clears once the latest
                     // job settles on a terminal status.
-                    const IN_PROGRESS_STATUSES = new Set(['RUNNING', 'QUEUED', 'DISPATCHED']);
-                    const isRunning = (status && IN_PROGRESS_STATUSES.has(status))
+                    const isRunning = (status && LIVE_BACKUP_STATES.has(status))
                       || !!backingUp[resource.id];
 
                     if (isDiscovering) {
@@ -1386,9 +1380,8 @@ export default function Protection() {
                     // has a backup in flight. Mirrors the "In Progress"
                     // status cell logic so clicks can't stack up
                     // duplicate jobs during QUEUED/RUNNING/DISPATCHED.
-                    const IN_FLIGHT = new Set(['RUNNING', 'QUEUED', 'DISPATCHED']);
                     const rowInFlight = !!resource.last_backup_status
-                      && IN_FLIGHT.has(resource.last_backup_status);
+                      && LIVE_BACKUP_STATES.has(resource.last_backup_status);
                     const label = discovering.has(resource.id)
                       ? 'Discovering…'
                       : backingUp[resource.id]
@@ -1403,10 +1396,9 @@ export default function Protection() {
                         disabled={
                           !!backingUp[resource.id]
                           || discovering.has(resource.id)
-                          || rowInFlight
-                          || !resource.protections?.[0]?.policy_id
+                          || !!restricted
                         }
-                        title={rowInFlight ? 'A backup is already running for this resource' : backupButtonTitle}
+                        title={backupButtonTitle}
                       >
                         {label}
                       </button>
@@ -1415,19 +1407,11 @@ export default function Protection() {
                   <button
                     className="action-btn-sm"
                     onClick={() => handleRecover(resource)}
-                    disabled={!resource.protections?.[0]?.policy_id || !resource.last_backup}
-                    title={!resource.protections?.[0]?.policy_id ? 'Assign an SLA policy before recovering' : !resource.last_backup ? 'No backups available' : 'Recover from backup'}
+                    disabled={!resource.last_backup}
+                    title={!resource.last_backup ? 'No backups available' : 'Recover from backup'}
                   >
                     Recover <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 14, height: 14, marginLeft: 2, verticalAlign: 'middle' }}><polyline points="9 18 15 12 9 6" /></svg>
                   </button>
-                  {/* <button
-                    className="action-btn-sm"
-                    onClick={() => handleViewSnapshots(resource)}
-                    disabled={!resource.protections?.[0]?.policy_id}
-                    title={!resource.protections?.[0]?.policy_id ? 'Assign an SLA policy before viewing snapshots' : ''}
-                  >
-                    Snapshots
-                  </button> */}
                 </td>
               </tr>
             )})}
@@ -1450,11 +1434,12 @@ export default function Protection() {
             <h3 id="bulk-confirm-title">{confirmBulk.policyId ? 'Assign SLA policy' : 'Remove protection'}</h3>
             <p className="bulk-confirm-text">
               {confirmBulk.policyId
-                ? `Assign ${confirmBulk.policyName} to ${confirmBulk.matched} resources?`
-                : `Remove protection from ${confirmBulk.matched} resources?`}
+                ? `Assign ${confirmBulk.policyName} to ${confirmBulk.targetCount} resources?`
+                : `Remove protection from ${confirmBulk.targetCount} resources?`}
             </p>
             <p className="bulk-confirm-sub">
-              This applies to every resource matching the current tab, search and filters — including pages not shown.
+              Matching resources across all pages: {confirmBulk.matched}.
+              {confirmBulk.targetCount > confirmBulk.matched && ` Includes ${confirmBulk.targetCount - confirmBulk.matched} additional linked ${confirmBulk.targetCount - confirmBulk.matched === 1 ? 'resource' : 'resources'}.`}
               {!confirmBulk.policyId && ' Resources without a policy are excluded from scheduled backups.'}
             </p>
             <div className="bulk-confirm-actions">
@@ -1467,73 +1452,13 @@ export default function Protection() {
                 onClick={executeBulkByFilter}
                 disabled={bulkBusy}
               >
-                {bulkBusy ? 'Applying…' : confirmBulk.policyId ? `Assign to ${confirmBulk.matched} resources` : `Remove from ${confirmBulk.matched} resources`}
+                {bulkBusy ? 'Applying…' : confirmBulk.policyId ? `Assign to ${confirmBulk.targetCount} resources` : `Remove from ${confirmBulk.targetCount} resources`}
               </button>
             </div>
           </dialog>
         </div>
       )}
 
-      {/* Snapshot Modal - Currently disabled
-      {snapshotModalOpen && selectedResource && (
-        <div className="modal-overlay" onClick={() => setSnapshotModalOpen(false)}>
-          <div className="modal-content modal-large" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h2>Snapshots for {selectedResource.name}</h2>
-              <button className="modal-close" onClick={() => setSnapshotModalOpen(false)}>×</button>
-            </div>
-            <div className="modal-body">
-              {snapshotsLoading ? (
-                <div className="loading-container">
-                  <div className="spinner" />
-                  <p>Loading snapshots...</p>
-                </div>
-              ) : snapshots.length === 0 ? (
-                <div className="empty-state">
-                  <p>No snapshots found for this resource</p>
-                </div>
-              ) : (
-                <table className="snapshots-table">
-                  <thead>
-                    <tr>
-                      <th>Type</th>
-                      <th>Label</th>
-                      <th>Items</th>
-                      <th>Size</th>
-                      <th>Date</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {snapshots.map(snap => (
-                      <tr key={snap.id}>
-                        <td>{snap.type}</td>
-                        <td>{snap.label || '-'}</td>
-                        <td>{snap.itemCount}</td>
-                        <td>{formatSize(snap.size)}</td>
-                        <td>{fmtLocal(snap.createdAt)}</td>
-                        <td>
-                          <span className={`status-badge ${snap.status.toLowerCase()}`}>{snap.status}</span>
-                        </td>
-                        <td>
-                          <button
-                            className="action-btn-sm"
-                            onClick={() => handleRecoverFromSnapshot(snap.id)}
-                          >
-                            Restore
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-      */}
     </div>
   );
 }

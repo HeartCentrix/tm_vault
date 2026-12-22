@@ -32,12 +32,13 @@ export default function Tenants() {
       <div className="tenants-actions">
           <input
             type="text"
+            aria-label="Search data sources"
             placeholder="Search data sources..."
             className="search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
-          <button className="add-source-btn" onClick={() => setShowAddSource(true)}>
+          <button className="add-source-btn" aria-haspopup="dialog" onClick={() => setShowAddSource(true)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{width: 16, height: 16}}>
               <line x1="12" y1="5" x2="12" y2="19"/>
               <line x1="5" y1="12" x2="19" y2="12"/>
@@ -91,7 +92,7 @@ export default function Tenants() {
             </thead>
             <tbody>
               {filteredTenants.map((tenant) => (
-                <tr key={tenant.id} onClick={() => handleTenantClick(tenant)} className="tenant-row">
+                <tr key={`${tenant.id}-${tenant.type}`} onClick={() => handleTenantClick(tenant)} className="tenant-row">
                   <td className="tenant-name-cell">
                     {tenant.type === 'm365' ? (
                       <div className="service-icon microsoft">
@@ -102,7 +103,11 @@ export default function Tenants() {
                         <AzureLogo />
                       </div>
                     ) : null}
-                    <span className="tenant-name">{tenant.name}</span>
+                    <button className="tenant-name" aria-label={`Open ${tenant.name} ${tenant.type.toUpperCase()}`}
+                      onClick={event => {
+                        event.stopPropagation();
+                        handleTenantClick(tenant);
+                      }}>{tenant.name}</button>
                   </td>
                   <td>
                     <span className={`service-badge ${tenant.type}`}>

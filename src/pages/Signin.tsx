@@ -1,12 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { authService } from '../services/auth';
 import './Auth.css';
 
 export default function Signin() {
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const handled = useRef(false);
+  const [loading, setLoading] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !!params.get('code') && !params.get('error');
+  });
+  const [error, setError] = useState(() => {
+    const failure = new URLSearchParams(window.location.search).get('error');
+    return failure ? `Microsoft login error: ${failure}` : '';
+  });
 
   const handleMicrosoftLogin = async () => {
     setLoading(true);
@@ -14,28 +21,25 @@ export default function Signin() {
     try {
       const { url } = await authService.getMicrosoftLoginUrl();
       window.location.href = url;
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Login error:', err);
-      setError(`Failed to initiate login: ${err.message}`);
+      setError(`Failed to initiate login: ${err instanceof Error ? err.message : String(err)}`);
       setLoading(false);
     }
   };
 
   // Handle OAuth callback when redirected back
   useEffect(() => {
+    if (handled.current) return;
+    handled.current = true;
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     const state = params.get('state') || undefined;
     const authError = params.get('error');
 
-    if (authError) {
-      setError(`Microsoft login error: ${authError}`);
-      return;
-    }
-
-    if (code) {
+    if (code || authError) window.history.replaceState({}, '', window.location.pathname);
+    if (code && !authError) {
       (async () => {
-        setLoading(true);
         try {
           await authService.handleOAuthCallback(code, state);
           // Tokens are stored - try to get user info but don't block navigation
@@ -45,9 +49,9 @@ export default function Signin() {
             console.warn('Could not fetch user info, proceeding anyway:', e);
           }
           navigate('/tenants');
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('OAuth callback error:', err);
-          setError(`Authentication failed: ${err.message}`);
+          setError(`Authentication failed: ${err instanceof Error ? err.message : String(err)}`);
           setLoading(false);
         }
       })();
@@ -70,7 +74,7 @@ export default function Signin() {
 
         <p className="auth-subtitle">Sign in to your account</p>
 
-        {error && <div style={{color: '#dc2626', fontSize: 14, marginBottom: 16}}>{error}</div>}
+        {error && <div className="auth-error" role="alert">{error}</div>}
 
         <button className="microsoft-btn" onClick={handleMicrosoftLogin} disabled={loading}>
           <svg viewBox="0 0 24 24" fill="currentColor" style={{width: 20, height: 20}}>

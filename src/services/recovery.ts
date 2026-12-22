@@ -1,17 +1,21 @@
+import type { ContentPage, SnapshotItemDetail } from './apiModels';
+import { apiError } from './apiError';
+import type { GraphRecord, GraphAttachment, Mention, Attendee, Recurrence } from './snapshotTypes';
 /**
  * Recovery Service - Browse and recover items from backups
  */
 import { API } from '../config/api';
+import { exportFailure } from './exportFailure';
 import { chatScopeError } from './chatErrors';
 
-export interface RecoveryItem {
-  id: string;
-  snapshotId: string;
-  externalId: string;
-  itemType: string;
-  name: string;
+export interface RecoveryItem extends SnapshotItemDetail, Pick<GraphRecord, 'createdBy' | 'lastModifiedBy' | 'lastModifiedDateTime' | 'createdDateTime' | 'size'> {
   // Generic
   subject?: string;
+  organizerEmail?: string;
+  recurrenceType?: string;
+  contentChecksum?: string;
+  htmlContent?: string;
+  content?: string;
   from?: string;
   to?: string;
   cc?: string;
@@ -19,23 +23,16 @@ export interface RecoveryItem {
   preview?: string;
   body?: string;
   bodyContentType?: string;
-  folderPath?: string;
-  contentSize: number;
-  blobPath?: string;
-  metadata: Record<string, any>;
-  isDeleted: boolean;
-  createdAt: string;
   hasAttachments?: boolean;
-  attachments?: any[];
+  attachments?: GraphAttachment[];
   // Email
   bodyPreview?: string;
   // Chat
   sender?: string;
   senderEmail?: string;
   chatTopic?: string;
-  chatId?: string;
   channelName?: string;
-  mentions?: any[];
+  mentions?: Mention[];
   isReply?: boolean;
   // Calendar
   start?: string;
@@ -44,19 +41,13 @@ export interface RecoveryItem {
   isAllDay?: boolean;
   location?: string;
   organizer?: string;
-  attendees?: any[];
+  attendees?: Attendee[];
   isOnlineMeeting?: boolean;
-  recurrence?: any;
+  recurrence?: Recurrence;
   showAs?: string;
 }
 
-export interface RecoveryItemListResponse {
-  content: RecoveryItem[];
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
-}
+export type RecoveryItemListResponse = ContentPage<RecoveryItem>;
 
 export interface RecoveryRequest {
   restoreType: 'IN_PLACE' | 'CROSS_USER' | 'CROSS_RESOURCE' | 'EXPORT_ZIP' | 'EXPORT_PST' | 'DOWNLOAD';
@@ -126,7 +117,7 @@ export const RecoveryService = {
     if (searchQuery) url += `&query=${encodeURIComponent(searchQuery)}`;
 
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch items');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch items');
     return res.json();
   },
 
@@ -136,7 +127,7 @@ export const RecoveryService = {
   async getItemDetail(snapshotId: string, itemId: string): Promise<RecoveryItem> {
     const url = API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch item detail');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch item detail');
     return res.json();
   },
 
@@ -150,7 +141,7 @@ export const RecoveryService = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger recovery');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger recovery');
     return res.json();
   },
 
@@ -164,7 +155,7 @@ export const RecoveryService = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger export');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger export');
     return res.json();
   },
 
@@ -196,25 +187,6 @@ export const RecoveryService = {
     }
     return res.json();
   },
-
-  /**
-   * Search across all snapshots for a resource
-   */
-  async search(
-    resourceId: string,
-    query: string,
-    contentType?: string,
-    page = 1,
-    size = 50
-  ): Promise<RecoveryItemListResponse> {
-    let url = `${API.SEARCH.SEARCH}?query=${encodeURIComponent(query)}&resourceId=${resourceId}&page=${page}&size=${size}`;
-    if (contentType) url += `&contentType=${contentType}`;
-
-    const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to search');
-    return res.json();
-  },
-
   async triggerChatExport(req: {
     resourceId: string;
     snapshotIds: string[];
@@ -273,45 +245,82 @@ export const RecoveryService = {
   },
 
   subscribeChatExportStatus(jobId: string, cb: {
-    onProgress: (p: any) => void;
+    onProgress: (p: unknown) => void;
+    onCancelled?: () => void;
     onComplete: (c: { url: string; sizeBytes: number; sha256: string; unavailableAttachmentCount?: number }) => void;
-    onError:    (e: any) => void;
+    onError:    (e: { code: string }) => void;
   }): () => void {
     const url = API.EXPORT.CHAT.STATUS(jobId);
     // The HttpOnly access_token cookie travels because withCredentials=true.
     // Don't pass the token in the URL — that leaks it into server logs and
     // browser history, and it isn't readable from JS in any case now.
     const es = new EventSource(url, { withCredentials: true });
-    let fallback: number | null = null;
+    let fallback: number | undefined;
+    const request = new AbortController();
+    const { signal } = request;
+    const stop = () => {
+      request.abort();
+      es.close();
+      if (fallback !== undefined) window.clearTimeout(fallback);
+    };
+    const fail = (code: string) => {
+      stop();
+      cb.onError({ code: code === 'EXPORT_EXPIRED' ? 'Export expired. Create a new export.' : code });
+    };
+    const cancelled = () => {
+      if (signal.aborted) return;
+      stop();
+      cb.onCancelled?.();
+    };
+    const complete = (file: Parameters<typeof cb.onComplete>[0]) => {
+      if (signal.aborted) return;
+      if (!file?.url) return fail('Export produced no file. Check Activity.');
+      stop();
+      cb.onComplete(file);
+    };
+    const poll = async () => {
+      if (signal.aborted) return;
+      try {
+        const response = await fetch(url, { headers: getAuthHeaders(), signal });
+        if (signal.aborted) return;
+        if ([401, 403, 404].includes(response.status)) return fail('Chat export is unavailable. Check Activity.');
+        if (response.ok) {
+          const body = await response.json();
+          if (signal.aborted) return;
+          if (body.exportExpired) return fail('EXPORT_EXPIRED');
+          if (body.status === 'COMPLETED') return complete(body.download);
+          if (body.status === 'CANCELLED') return cancelled();
+          if (body.status === 'FAILED') return fail(exportFailure(body.error, jobId));
+          cb.onProgress(body);
+        }
+      } catch { /* Retry transient transport failures while subscribed. */ }
+      if (!signal.aborted) fallback = window.setTimeout(poll, 2000);
+    };
 
+    es.addEventListener('cancelled', cancelled);
     es.addEventListener('progress', (e: MessageEvent) => {
+      if (signal.aborted) return;
       try { cb.onProgress(JSON.parse(e.data)); } catch { /* ignore */ }
     });
     es.addEventListener('complete', (e: MessageEvent) => {
-      try { cb.onComplete(JSON.parse(e.data)); } catch { cb.onComplete({ url: '', sizeBytes: 0, sha256: '' }); }
-      es.close();
+      if (signal.aborted) return;
+      let file;
+      try { file = JSON.parse(e.data); }
+      catch { return fail('Invalid chat export response. Check Activity.'); }
+      complete(file);
     });
-    es.addEventListener('error', async () => {
+    es.addEventListener('error', (event) => {
+      if (signal.aborted || fallback !== undefined) return;
+      // A named SSE error carries the worker failure. A network error has
+      // no payload and should switch to sequential JSON polling.
+      if ('data' in event && typeof event.data === 'string') {
+        let failure: unknown;
+        try { failure = JSON.parse(event.data); } catch { /* generic failure */ }
+        return fail(exportFailure(failure, jobId));
+      }
       es.close();
-      fallback = window.setInterval(async () => {
-        const r = await fetch(url, { headers: getAuthHeaders() });
-        if (!r.ok) return;
-        const body = await r.json();
-        if (body.status === 'COMPLETED') {
-          cb.onComplete(body.download);
-          if (fallback) { window.clearInterval(fallback); fallback = null; }
-        } else if (body.status === 'FAILED' || body.status === 'CANCELLED') {
-          cb.onError(body.error ?? { code: body.status });
-          if (fallback) { window.clearInterval(fallback); fallback = null; }
-        } else {
-          cb.onProgress(body);
-        }
-      }, 2000);
+      fallback = window.setTimeout(poll, 2000);
     });
-
-    return () => {
-      es.close();
-      if (fallback) { window.clearInterval(fallback); fallback = null; }
-    };
+    return stop;
   },
 };

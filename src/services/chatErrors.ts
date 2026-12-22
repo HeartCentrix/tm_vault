@@ -13,3 +13,18 @@ export async function chatScopeError(response: Response, fallback: string): Prom
   const body = await response.json().catch(() => null);
   return new Error(messages[body?.detail?.error ?? body?.error] ?? `${fallback} (${response.status})`);
 }
+
+export function chatExportError(reason: unknown): string {
+  if (typeof reason === 'object' && reason) {
+    if ('status' in reason && reason.status === 429) return 'Too many exports. Try again in a minute.';
+    if ('status' in reason && reason.status === 409) {
+      const body = 'body' in reason ? reason.body : null;
+      const detail = body && typeof body === 'object' && 'detail' in body ? body.detail : null;
+      const sizeLimit = [body, detail].some(value => value && typeof value === 'object'
+        && 'error' in value && value.error === 'SIZE_SOFT_CAP_EXCEEDED');
+      return sizeLimit ? 'Export is larger than 20 GB. Narrow scope or contact admin.' : 'Size cap exceeded.';
+    }
+    if ('message' in reason && typeof reason.message === 'string') return reason.message;
+  }
+  return 'Export failed';
+}

@@ -155,12 +155,6 @@ export const API = {
     },
   },
 
-  // Search (full-text search service on port 8013, proxied via API gateway)
-  SEARCH: {
-    SEARCH: `${API_URL}/search`,
-    SUGGESTIONS: `${API_URL}/search/suggestions`,
-    REINDEX: `${API_URL}/search/reindex`,
-  },
 
   // SLA Policies
   POLICIES: {

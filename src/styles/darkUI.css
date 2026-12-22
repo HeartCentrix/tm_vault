@@ -43,7 +43,7 @@
 /* ─────────────────────────────────────────────────────────────────────
    1. Page shell & typography
    ─────────────────────────────────────────────────────────────────── */
-[data-theme="dark"] html,
+html[data-theme="dark"],
 [data-theme="dark"] body { background: var(--tm-bg); color: var(--tm-text); }
 [data-theme="dark"] .main-content,
 [data-theme="dark"] .activity-page,
@@ -288,6 +288,7 @@
 [data-theme="dark"] .config-section .config-input,
 [data-theme="dark"] .config-section input[type="text"],
 [data-theme="dark"] .config-section input[type="email"],
+[data-theme="dark"] .config-section input[type="password"],
 [data-theme="dark"] .config-section input[type="number"],
 [data-theme="dark"] .config-section select,
 [data-theme="dark"] .config-section textarea {
@@ -2522,6 +2523,9 @@
   border-color: var(--tm-border) !important;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35) !important;
 }
+[data-theme="dark"] .auth-docs-link a { color: var(--tm-body-2); }
+[data-theme="dark"] .auth-docs-link a:is(:hover, :focus-visible),
+[data-theme="dark"] .auth-card .auth-error { color: var(--tm-accent-soft); }
 [data-theme="dark"] .auth-title    { color: var(--tm-text) !important; }
 [data-theme="dark"] .auth-subtitle { color: var(--tm-body-2) !important; }
 [data-theme="dark"] .auth-divider  { color: var(--tm-body) !important; }
@@ -3351,11 +3355,7 @@
   border-color: var(--tm-accent) !important;
 }
 
-/* ResourceGroupManager (rgm-*) and SlaWizard (wiz-*) are fixed-dark
-   components — their backgrounds are #11151b/#1c1f26 regardless of
-   the [data-theme] attribute. Don't theme their text colors; #9ca3af
-   on #11151b already passes AA at 7.2:1 and rewriting to --tm-body
-   would shift the warm/cool grey balance and reduce contrast. */
+/* SlaWizard uses a fixed dark palette in both themes. Keep its text colors local. */
 
 /* ─────────────────────────────────────────────────────────────────────
    Component-local ::placeholder rules hardcode #94a3b8 with higher

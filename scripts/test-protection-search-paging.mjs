@@ -1,6 +1,4 @@
-// One-off regression test (no unit-test runner in this repo — run via:
-//   node --experimental-transform-types scripts/test-protection-search-paging.mjs
-// ):
+// Run with npm run test:regressions
 // getResources()'s multi-type branch was fixed (2026-07-31) to map the
 // requested page window onto real per-type offsets. That is correct global
 // windowing — but Protection's SEARCH mode asked for page=1&size=10000, and

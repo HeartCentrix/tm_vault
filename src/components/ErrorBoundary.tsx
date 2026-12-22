@@ -44,6 +44,16 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   render(): ReactNode {
     if (!this.state.error) return this.props.children;
+    // React.lazy caches a rejected import. Remounting that component would
+    // retry the same rejection, so get a fresh asset manifest on user action.
+    if (/dynamically imported module|module script|loading chunk|preload CSS/i.test(this.state.error.message)) {
+      return (
+        <div role="alert">
+          <p>This page could not load. Check your connection and reload to get the latest version.</p>
+          <button type="button" onClick={() => window.location.reload()}>Reload page</button>
+        </div>
+      );
+    }
     return (
       <div
         style={{

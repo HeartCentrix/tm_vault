@@ -1,3 +1,5 @@
+import { CallbackStatus } from '../components/PageControls';
+import { callbackError, callbackParams } from '../services/callbackParams';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { authService } from '../services/auth';
@@ -33,11 +35,12 @@ export default function AzureDatasourceCallback() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const handled = useRef(false);
-  const [error, setError] = useState('');
   const returnTo = safeInAppPath(
     searchParams.get('return_to') || readTransition('consent_return_to'),
     '/tenants',
   );
+
+  const [error, setError] = useState(() => callbackError('azure'));
 
   useEffect(() => {
     if (handled.current) return;
@@ -46,13 +49,7 @@ export default function AzureDatasourceCallback() {
     // OAuth code arrives in the URL fragment (response_mode=fragment).
     // Snapshot it and purge the URL on the same tick so the code never
     // ends up in history, Referer, or any analytics that reads location.
-    const rawHash = window.location.hash.startsWith('#')
-      ? window.location.hash.slice(1)
-      : window.location.hash;
-    const fragmentParams = new URLSearchParams(rawHash);
-    const params = fragmentParams.has('code') || fragmentParams.has('error')
-      ? fragmentParams
-      : searchParams;
+    const params = callbackParams();
     window.history.replaceState({}, '', window.location.pathname);
 
     const code = params.get('code');
@@ -60,10 +57,7 @@ export default function AzureDatasourceCallback() {
     const authError = params.get('error');
     sessionStorage.removeItem('consent_return_to');
 
-    if (authError) {
-      setError(`Connection error: ${authError}`);
-      return;
-    }
+    if (authError) return;
 
     if (code) {
       (async () => {
@@ -71,32 +65,21 @@ export default function AzureDatasourceCallback() {
           await authService.handleAzureDatasourceCallback(code, state);
           await refreshDataSources();
           navigate(returnTo);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Azure datasource callback error:', err);
-          setError(`Failed to connect Azure: ${err.message}`);
+          setError(`Failed to connect Azure: ${err instanceof Error ? err.message : String(err)}`);
         }
       })();
     }
-  }, [navigate, returnTo, searchParams]);
+  }, [navigate, returnTo]);
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <h1 className="auth-title" style={{marginBottom: 24}}>Connecting Azure...</h1>
-
-        {error ? (
-          <div style={{color: '#dc2626', fontSize: 14}}>
-            <p>{error}</p>
-            <button className="microsoft-btn" onClick={() => navigate(returnTo)} style={{marginTop: 16}}>
-              Back to Data Sources
-            </button>
-          </div>
-        ) : (
-          <div style={{display: 'flex', justifyContent: 'center'}}>
-            <div className="spinner-large" style={{borderTopColor: '#0078d4'}}></div>
-          </div>
-        )}
-      </div>
-    </div>
+    <CallbackStatus
+      title="Connecting Azure..."
+      error={error}
+      accent="#0078d4"
+      backLabel="Back to Data Sources"
+      onBack={() => navigate(returnTo)}
+    />
   );
 }

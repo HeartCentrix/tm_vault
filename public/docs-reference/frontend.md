@@ -54,7 +54,7 @@ Protected routes nested under `<Layout />` and wrapped in `<ProtectedRoute>`:
 | `/tenants/:tenantId/:serviceType/protection` | `<Protection />` |
 | `/tenants/:tenantId/:serviceType/protection/recovery` | `<Recovery />` |
 | `/tenants/:tenantId/:serviceType/protection/settings` | `<Settings />` |
-| `/tenants/:tenantId/:serviceType/global-search` | `<GlobalSearch />` |
+| `/tenants/:tenantId/:serviceType/global-search` | Redirect to Recovery in the same tenant |
 | `/activity` | `<Activity />` |
 | `/settings` | `<Settings />` |
 | `/settings/storage` | `<SettingsStoragePage />` (wrapped in `<ErrorBoundary label="Storage">`) |
@@ -81,7 +81,6 @@ All files under `src/pages/`:
 | `Activity.tsx` | Three sub-views (`tasks`/`audit`/`risk`) with date + type filters; rendered via `ActivityRow`; supports CSV export and job cancel |
 | `Settings.tsx` | Per-tenant settings with tabs: SLA policies, tenant info, admin-consent status, secrets; uses `SlaWizard`, `SecretsTab`, `ErrorBoundary` |
 | `SettingsStorage/index.tsx` | Org-admin storage backend toggle (Azure Blob ↔ on-prem SeaweedFS); kicks 8-phase migration, streams SSE phase updates |
-| `GlobalSearch.tsx` | Cross-tenant full-text search by workload (emails/files/chats/channel/copilot/calendar/contacts/exchange/planner); restore from results via `RestoreModal` |
 | `Configuration.tsx` | Notification + scheduled-reports config: email recipients, Slack/Teams/Google Chat webhooks, daily/weekly/monthly schedule, manual report send |
 
 ## Components
@@ -106,7 +105,6 @@ All files under `src/components/`:
 | `Header.tsx` | Top bar: datasource dropdown, search input, theme toggle (writes `tm-theme` to localStorage), user menu with sign-out |
 | `Layout.tsx` | Authenticated shell: `<Sidebar />` + `<Header />` + `<ServiceNav />` + `<Outlet />`; syncs `selectedSource` from URL and tracks navigation |
 | `RecoveryToolbar.tsx` | Shared toolbar between content-tabs and rows on Recovery: search box, version (snapshot) picker, Download + Recover buttons |
-| `ResourceGroupManager.tsx` | CRUD UI for tag/property resource groups (afi.ai-style auto-protection) with policy attach/detach |
 | `RestoreModal.tsx` | Universal restore modal; switches mode based on `resourceKind` (user/mailbox, OneDrive, SharePoint, Entra) and embeds `EntraRestoreForm` |
 | `RoundedSelect.tsx` | Custom dropdown with rounded popup menu (replaces native `<select>` which can't be styled) |
 | `SecretsTab.tsx` | Settings → Secrets table listing AES-256 KMS keys; opens `AddSecretModal` (variant=kms) |
@@ -130,7 +128,6 @@ All files under `src/services/`. Every service uses the central `API` object in 
 | `reports.ts` | `API.REPORTS.CONFIG` (GET/PUT/POST), `.HISTORY`, `.HISTORY_DETAIL`, `.SEND` |
 | `resource.ts` | `API.RESOURCES.{LIST,BY_TYPE,ASSIGN_POLICY,UNASSIGN_POLICY,BULK_ASSIGN,BULK_UNASSIGN,ARCHIVE,UNARCHIVE,DELETE}`; `API.JOBS.{TRIGGER_BACKUP,TRIGGER_BULK,TRIGGER_DATASOURCE}`; ad-hoc `/progress/resource/{id}`, `/progress/resources`, `/tenants/{id}/users/{id}/backup` and `/discover-content` |
 | `restore.ts` | `API.RESTORE.{TRIGGER,MAILBOX,ONEDRIVE,SHAREPOINT,ENTRA_OBJECT,STATUS,HISTORY}`; returns `API.EXPORT.DOWNLOAD(jobId)` URL |
-| `search.ts` | `API.SEARCH.{SEARCH,SUGGESTIONS,REINDEX}` |
 | `sla.ts` | `API.POLICIES.*` (list/create/update/delete + exclusions); `API.RESOURCE_GROUPS.*` (list/create/update/delete + attach/detach policy) |
 | `snapshot.ts` | `API.SNAPSHOTS.*` (LIST, CONTENT_SNAPSHOTS, STORAGE_SUMMARY, DETAIL, ITEMS, ITEM_DETAIL, ITEM_ATTACHMENTS, FOLDERS, MAIL, ONEDRIVE, CONTACTS, CALENDAR, CHATS, CHAT_GROUPS, CONTACT_FOLDERS, AZURE_DB_TABLE); `API.RECOVERY.{RESOURCES_WITH_BACKUPS,SEARCH_ITEMS}`; SharePoint subsites via `/resources/{id}/subsites` |
 | `tenant-info.ts` | `API.TENANTS.INFO`, `API.TENANTS.USAGE_REPORT` |

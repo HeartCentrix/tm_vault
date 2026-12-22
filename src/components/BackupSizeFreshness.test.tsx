@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BackupSizeFreshness, sizeHeadline, sizeNeedsRefresh, sizeProjectionAllowed } from './BackupSizeFreshness';
+import { BackupSizeFreshness } from './BackupSizeFreshness';
+import { sizeHeadline, sizeNeedsRefresh, sizeProjectionAllowed } from '../services/backupSize';
 
 describe('backup size freshness', () => {
   it('shows calculating rather than zero when no baseline exists', () => {

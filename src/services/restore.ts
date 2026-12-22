@@ -1,3 +1,5 @@
+import type { ContentPage } from './apiModels';
+import { apiError } from './apiError';
 /**
  * Restore Service - Trigger and manage restore operations
  */
@@ -60,26 +62,27 @@ export interface RestoreJobStatus {
   jobId: string;
   status: string;
   progress: number;
-  result?: {
-    restored_count?: number;
-    failed_count?: number;
-    exported_count?: number;
-    download_url?: string;
-  };
+  exportExpired?: boolean;
+  exportExpiresAt?: string;
+  outcome: {
+    restoredCount?: number;
+    failedCount?: number;
+    skippedCount?: number;
+    exportedCount?: number;
+    manualActions?: string[];
+    summary: string | null;
+    diagnostic?: { code: string; message: string; nextStep: string };
+  } | null;
 }
 
-export interface RestoreJobHistory {
-  content: Array<{
-    id: string;
-    status: string;
-    createdAt: string;
-    restoreType?: string;
-  }>;
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
+export interface RestoreHistoryEntry {
+  id: string;
+  status: string;
+  createdAt: string;
+  restoreType?: string;
 }
+
+export type RestoreJobHistory = ContentPage<RestoreHistoryEntry> & { tenantId?: string | null };
 
 const JSON_HEADERS: Record<string, string> = { 'Content-Type': 'application/json' };
 
@@ -90,7 +93,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger restore');
     return res.json();
   },
 
@@ -100,7 +103,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger mailbox restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger mailbox restore');
     return res.json();
   },
 
@@ -110,7 +113,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger OneDrive restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger OneDrive restore');
     return res.json();
   },
 
@@ -120,7 +123,7 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger SharePoint restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger SharePoint restore');
     return res.json();
   },
 
@@ -130,20 +133,28 @@ export const RestoreService = {
       headers: JSON_HEADERS,
       body: JSON.stringify(request),
     });
-    if (!res.ok) throw new Error('Failed to trigger Entra restore');
+    if (!res.ok) throw await apiError(res, 'Failed to trigger Entra restore');
     return res.json();
   },
 
   async getRestoreStatus(jobId: string): Promise<RestoreJobStatus> {
     const res = await fetch(API.RESTORE.STATUS(jobId));
-    if (!res.ok) throw new Error('Failed to fetch restore status');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch restore status');
     return res.json();
   },
 
-  async getRestoreHistory(page = 1, size = 20): Promise<RestoreJobHistory> {
-    const res = await fetch(`${API.RESTORE.HISTORY}?page=${page}&size=${size}`);
-    if (!res.ok) throw new Error('Failed to fetch restore history');
-    return res.json();
+  async getRestoreHistory(page = 1, size = 20, tenantId?: string, signal?: AbortSignal): Promise<RestoreJobHistory> {
+    const query = new URLSearchParams({ page: String(page), size: String(size) });
+    if (tenantId) query.set('tenantId', tenantId);
+    const url = `${API.RESTORE.HISTORY}?${query}`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw await apiError(res, 'Failed to fetch restore history');
+    const data: RestoreJobHistory = await res.json();
+    // Older job services ignore tenantId and return global rows.
+    if (tenantId && data.tenantId !== tenantId.toLowerCase()) {
+      throw new Error('Tenant-scoped restore history is unavailable.');
+    }
+    return data;
   },
 
   async triggerExport(request: RestoreRequest): Promise<RestoreResponse> {

@@ -56,8 +56,8 @@ export default function EncryptionPanel() {
         setProvider((d.provider as Provider) || 'env');
         setKeyReference(d.key_reference || '');
         setEnabled(Boolean(d.enabled));
-      } catch (e: any) {
-        setError(String(e?.message || e));
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : String(e));
       } finally {
         setLoading(false);
       }
@@ -97,8 +97,8 @@ export default function EncryptionPanel() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 4000);
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -119,8 +119,8 @@ export default function EncryptionPanel() {
       setNeedsRewrap(false);
       setSaved(true);
       setError(b.note || 'Re-wrapped. Restart the encryption services to load the new key.');
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setRewrapping(false);
     }

@@ -16,7 +16,7 @@ const VALID_SERVICE_SUBROUTES = [
   '/global-search',
 ] as const;
 
-export default function Sidebar() {
+export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -82,7 +82,7 @@ export default function Sidebar() {
           announced as generic containers rather than links, and offered no
           href for middle-click / open-in-new-tab (BUG-007). onClick still
           drives the SPA navigation; the href is what makes them links. */}
-      <nav className="nav-menu">
+      <nav className="nav-menu" aria-label="Primary">
         {menuItems.map((item) => {
           const active = isRouteActive(item.route);
           return (
@@ -95,6 +95,7 @@ export default function Sidebar() {
                 // Let the browser handle modified clicks (new tab/window).
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                 e.preventDefault();
+                onNavigate?.();
                 handleNav(item.route);
               }}
             >

@@ -107,8 +107,8 @@ export function ActivityRow({
         const data = await fetchBatchChildren(item.batchId!);
         setChildren(data);
         setErr(null);
-      } catch (e: any) {
-        setErr(e?.message || 'failed to load');
+      } catch (e: unknown) {
+        setErr(e instanceof Error ? e.message : 'failed to load');
       } finally {
         setLoading(false);
       }
@@ -171,8 +171,9 @@ export function ActivityRow({
   // backup time: a warning (amber), not a failure; the download still works.
   const unavailableNote = displayStatus === 'Done' ? unavailableAttachmentNote(unavailableAttachmentCount(item)) : null;
 
-  const details = copyProgress.message || item.details;
-  const emptyCell = !(leftOut || hasWarnings || unavailableNote || skippedNoLicense > 0 || displayStatus === 'In Progress');
+  const details = copyProgress.message ?? item.details;
+  const emptyCell = !(leftOut || hasWarnings || unavailableNote || skippedNoLicense > 0
+    || item.exportExpired || item.exportExpiresAt || displayStatus === 'In Progress');
 
   const rowClickProps = canOpen
     ? {
@@ -187,10 +188,13 @@ export function ActivityRow({
       <tr ref={rowRef} {...rowClickProps}>
         <td>{formatDate(item.start_time)}</td>
         <td><span className="operation-badge">{item.operation}</span></td>
-        <td className="object-cell">{item.object}</td>
+        <td className="object-cell">
+          {item.object}
+          {item.actorEmail && <div className="actor-email">Requested by {item.actorEmail}</div>}
+        </td>
         <td>
           <span className="status-cell">
-            {renderStatusIcon(statusLabel, item.id, item.jobIds)}
+            {renderStatusIcon(statusLabel, item.operation === 'DOWNLOAD' ? undefined : item.id, item.jobIds)}
             {/* Retry re-runs ONLY the resources that did not complete.
                 Hidden on a clean run and while the run is still going —
                 see shouldShowRetry. It does not mutate this row: the
@@ -229,6 +233,15 @@ export function ActivityRow({
                 title={`${warnings!.partial || 0} partial, ${warnings!.failed || 0} failed`}
               >
                 ⚠ {warnings!.partial || 0} partial · {warnings!.failed || 0} failed
+              </span>
+            )}
+            {item.exportExpired ? (
+              <span className="activity-row-warning-chip" role="note">
+                Export expired. Create a new export.
+              </span>
+            ) : item.exportExpiresAt && (
+              <span className="activity-row-skip-chip" role="note">
+                Download expires {formatDate(item.exportExpiresAt)}
               </span>
             )}
             {unavailableNote && (

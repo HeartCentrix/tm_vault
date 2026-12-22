@@ -608,6 +608,12 @@
   color: #dc2626;
 }
 
+.sla-menu,
+.sla-assign-wrapper .sla-dropdown-menu {
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+}
+
 .sla-menu {
   position: fixed;
   background: #fff;
