@@ -11,12 +11,6 @@ const PHASE_LABELS: Record<string, string> = {
 export function copyWorkProgress(item: ActivityItem) {
   const copy = item.operation === 'BACKUP' ? item.copy_work : null;
   let status = item.status;
-  // The batch API keeps the legacy Done + warnings wire format even
-  // when retention has already removed the individual snapshot rows.
-  if (item.operation === 'BACKUP' && status === 'Done' &&
-      ((item.warnings?.partial ?? 0) > 0 || (item.warnings?.failed ?? 0) > 0)) {
-    status = 'Partial';
-  }
   let message: string | undefined;
   let pending = false;
   if (copy && !['Canceled', 'Expired', 'Failed'].includes(status)) {

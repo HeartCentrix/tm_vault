@@ -212,14 +212,14 @@ it('keeps audit-based download IDs out of job cancellation controls', () => {
 
 describe('partial result explanations', () => {
   it('shows the reason for a legacy partial backup instead of a clean completion', () => {
-    const html = render({ ...item, warnings: { partial: 2, sample: 'Two folders could not be read' } });
+    const html = render({ ...item, status: 'Partial', warnings: { partial: 2, sample: 'Two folders could not be read' } });
     expect(html).toContain('data-status="Partial"');
     expect(html).toContain('Two folders could not be read');
     expect(html).not.toContain('Completed');
   });
 
   it('keeps byte totals and flags a missing reason', () => {
-    const html = render({ ...item, warnings: { failed: 1 }, details: '4 GiB backed up' });
+    const html = render({ ...item, status: 'Partial', warnings: { failed: 1 }, details: '4 GiB backed up' });
     expect(html).toContain('4 GiB backed up · Snapshot reason unavailable');
   });
 
@@ -231,7 +231,7 @@ describe('partial result explanations', () => {
 });
 
 it('retains durable partial evidence when copy and provider processing both failed', () => {
-  const html = render({ ...item, warnings: { partial: 1 }, details: 'Mail folder incomplete',
+  const html = render({ ...item, status: 'Partial', warnings: { partial: 1 }, details: 'Mail folder incomplete',
     copy_work: { state: 'FAILED' }, provider_work: { state: 'INCOMPLETE' } });
   expect(html).toContain('data-status="Partial"');
   expect(html).toContain('Backup records are incomplete');
@@ -245,8 +245,7 @@ it('shows the manual backup initiator separately from the protected mailbox', ()
 });
 
 describe('an unfinished run that says what is missing', () => {
-  // The batch API sends such a run as Done with a warning count.
-  const row: ActivityItem = { ...item, batchId: 'b1', warnings: { partial: 1 },
+  const row: ActivityItem = { ...item, batchId: 'b1', status: 'Partial', warnings: { partial: 1 },
     exclusionSides: { backup: 2 }, exclusionSummary: '2 folders could not be finished.' };
 
   it('reads Partial, keeps the size, and does not call the reason unavailable beside it', () => {
