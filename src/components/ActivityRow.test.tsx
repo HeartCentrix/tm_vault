@@ -142,10 +142,21 @@ describe('a run that left something out', () => {
 
   it('a run of an older build only knows that there is something: the row says where to look, and blames nobody', () => {
     const html = render({ ...run, hasExclusions: true, exclusionCount: 2 });
-    expect(html).toContain('Something was left out or kept only as a link. Open the run to see what.');
+    expect(html).toContain('Something may have been left out. Open the run to see.');
     expect(html).toContain('data-status="Done"');   // not known to be missing: may be kept links only
+    expect(html).not.toMatch(/link|exclusions/i);
     expect(render({ ...run, ...left, hasExclusions: true })).not.toContain('Open the run');
     expect(render({ ...run, status: 'In Progress', hasExclusions: true })).not.toContain('Open the run');
+  });
+
+  it('the sentence leaves out the count of kept links, and keeps one without links', () => {
+    const summary = (rest: string) => render({ ...run, ...left, exclusionSummary: sentence + rest });
+    for (const rest of [' Not counted: 1 link with nothing to back up.', ' Not counted: 1,024 links, 2 mails and 1 folder with nothing to back up.']) {
+      expect(summary(rest)).toBe(summary(''));
+    }
+    expect(summary(' Not counted: 1 folder with nothing to back up.')).toContain('Not counted: 1 folder');
+    const refused = 'Missing or incomplete in this backup: 2 links refused or limited by Microsoft. Most: 2 links Microsoft refuses to give the address of.';
+    expect(render({ ...run, ...left, exclusionSummary: refused })).toContain(refused);
   });
 
   it('is as before when nothing is missing: kept links only, nothing at all, or an older backend', () => {
@@ -153,5 +164,25 @@ describe('a run that left something out', () => {
     expect(before).toContain('data-status="Done"');
     expect(render({ ...run, hasExclusions: true, exclusionSides: { none: 24 }, exclusionSummary: 'Nothing failed; 24 noted that hold nothing to back up.' })).toBe(before);
     expect(render({ ...run, exclusionSides: {}, exclusionSummary: null })).toBe(before);
+  });
+});
+
+describe('the dash in the Details cell', () => {
+  const bare: ActivityItem = { ...item, details: undefined };
+  const cell = (over: Partial<ActivityItem>) => /<td class="details-cell">.*<\/td>/s.exec(render({ ...bare, ...over }))![0];
+
+  it('stands for an empty cell', () => {
+    expect(cell({})).toContain('<span>—</span>');
+  });
+
+  it.each<[string, Partial<ActivityItem>, string]>([
+    ['what was left out', { exclusionSides: { tenant: 1 }, exclusionSummary: 'One file.' }, 'One file.'],
+    ['a warning', { warnings: { partial: 1 } }, '1 partial'],
+    ['a license skip', { warnings: { skipped_no_license: 2 } }, '2 skipped (no license)'],
+    ['unavailable attachments', { operation: 'EXPORT', unavailable_attachment_count: 3 }, '3 unavailable attachments'],
+    ['progress', { status: 'In Progress' }, '100%'],
+  ])('is gone beside %s', (_, over, words) => {
+    expect(cell(over)).toContain(words);
+    expect(cell(over)).not.toContain('<span>—</span>');
   });
 });

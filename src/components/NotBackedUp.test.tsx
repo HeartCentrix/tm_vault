@@ -79,18 +79,30 @@ describe('technical details', () => {
 });
 
 describe('links kept, not files', () => {
-  const link: Exclusion = { ...group, side: 'link', text: 'The link opens a SharePoint page, not a file.', action: undefined, count: 4, unit: 'link' };
+  const reason = (name: string, side: string, files: number) => ({ reason: name, side, httpStatus: 400, code: 'invalidRequest', host: null, files, chats: 1,
+    examples: [{ chatId: 'c', name: 'A', count: files, files: [`${name}.aspx`] }] });
+  const chats = (...reasons: ReturnType<typeof reason>[]): BatchChildResource => ({ resourceId: 'r', displayName: 'Chats', type: 'USER_CHATS', tier: 2, status: 'COMPLETED',
+    attachmentLinks: [{ kind: 'link_kept', side: 'none', count: 9, paths: [], examples: [] }],
+    chatSourceExclusions: { metadataOnlyItems: reasons.reduce((n, r) => n + r.files, 0), fileBytesCaptured: false, reasons, reasonsTotal: reasons.length } });
+  const pages = reason('sharepoint_page', 'none', 4);
+  const shown = (r: BatchChildResource) => renderToStaticMarkup(<ResourceReason resource={r} />);
+  const run = (...rows: BatchChildResource[]) => renderToStaticMarkup(<RunExclusions resources={rows} />);
 
-  it('stand under their own neutral heading, after what is missing', () => {
-    const html = render([group, link]);
-    expect(html).toContain('Not backed up, and why: 1 file<');
-    expect(html.indexOf('Links kept, not files: 4 links')).toBeGreaterThan(html.indexOf('Unlock it.'));
+  it('alone they show nothing: not on the workload\'s row, not on top of the run', () => {
+    expect(shown(chats(pages))).toBe('');
+    expect(run(chats(pages), chats(pages))).toBe('');
   });
 
-  it('alone they are no exclusion: no failure heading, no failure label', () => {
-    const html = render([link]);
-    expect(html).toContain('Links kept, not files: 4 links');
-    expect(html).not.toMatch(/Not backed up|exclusions|refused|Cause not/);
+  it('beside something missing they are neither listed nor counted', () => {
+    const mixed = chats(pages, reason('malware', 'microsoft', 2));
+    for (const [html, total] of [[shown(mixed), 2], [run(mixed, mixed), 4]] as const) {
+      expect(html).toContain(`Not backed up, and why: ${total} files<`);
+      expect(html).not.toMatch(/sharepoint_page|link/i);
+    }
+  });
+
+  it('a link without a proven cause stays', () => {
+    expect(shown(chats(reason('sharepoint_page', 'unclassified', 1)))).toMatch(/Not backed up, and why: 1 file<.*Cause not classified/);
   });
 });
 

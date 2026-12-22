@@ -10,13 +10,14 @@ export const SIDE_LABEL = {
   refused: 'Microsoft refused',
   absent: 'Microsoft did not return it',
   tenant: 'Tenant condition',
-  link: 'Links kept, not files',
   none: 'Nothing to back up',
 };
 export type Side = keyof typeof SIDE_LABEL;
+/** link: a link that was kept as a link. It is not a file and nothing is missing, so it is never shown (see `add`). */
+type CauseSide = Side | 'link';
 
 /** The label for each side the backend can name (first), and the own labels that say the same side in other words. */
-const LABELS_OF: Record<string, Side[]> = {
+const LABELS_OF: Record<string, CauseSide[]> = {
   microsoft: ['refused', 'absent'],
   tenant: ['tenant'],
   backup: ['owed'],
@@ -32,7 +33,7 @@ export interface Exclusion {
   /** Microsoft's status and code, or the backend's own code. */
   answer?: string;
   count: number;
-  unit: 'file' | 'link' | 'folder' | 'message' | 'item' | 'chat' | 'backup' | 'attachment' | 'conversation' | 'mailbox';
+  unit: 'file' | 'folder' | 'message' | 'item' | 'chat' | 'backup' | 'attachment' | 'conversation' | 'mailbox';
   /** Folders: how many items Microsoft counts in them. */
   items?: number;
   examples: string[];
@@ -42,10 +43,10 @@ export interface Exclusion {
   records?: ProviderError[];
 }
 
-interface Cause { side: Side; text: string; action?: string }
+interface Cause { side: CauseSide; text: string; action?: string }
 
 const ASKED_AGAIN = 'Nothing is needed; every backup asks for them again.';
-const LINK_KEPT = 'The link itself is kept in the message.';
+const KEPT_LINK: Cause = { side: 'link', text: '' };
 const LOCKED_DRIVE = 'The file is in a OneDrive that Microsoft 365 has locked.';
 const THEN_NEXT = 'The next backup then picks the file up.';   // these places are asked again on every run
 
@@ -54,8 +55,8 @@ const NOT_READ: Cause = { side: 'owed', text: 'The chat was not read completely.
 
 const CAUSES: Record<string, Cause> = {
   // Chat files (backend: chat_catalogue_identity._EXCLUSION_REASONS)
-  external_reference: { side: 'link', text: `The link leads to a web page or app, not to a file the backup can fetch. ${LINK_KEPT}` },
-  external_tenant: { side: 'none', text: `The file is on another organization's site, which this tenant's backup app cannot read. ${LINK_KEPT}` },
+  external_reference: KEPT_LINK,
+  external_tenant: { side: 'none', text: "The file is on another organization's site, which this tenant's backup app cannot read. The link itself is kept in the message." },
   malware: { side: 'refused', text: 'Microsoft reported malware in the file and blocked the download.',
     action: 'Have a security admin check the file in Microsoft 365.' },
   not_found: { side: 'none', text: 'Microsoft 365 found no file at this link. It was probably deleted or moved.' },
@@ -64,9 +65,9 @@ const CAUSES: Record<string, Cause> = {
   not_listed: { side: 'none', text: 'Microsoft 365 refused the link, and the file is not in the folder the link points to.' },
   no_reference_url: { side: 'absent', text: 'Microsoft lists the file without a link to it, so there was nothing to download.' },
   repeated_refusal: { side: 'refused', text: 'Microsoft refused the file the same way on every backup for at least two days.' },
-  sharepoint_page: { side: 'link', text: `The link opens a SharePoint page, not a file. ${LINK_KEPT}` },
-  sharepoint_list: { side: 'link', text: `The link opens a SharePoint list, not a file. ${LINK_KEPT}` },
-  sharepoint_site: { side: 'link', text: `The link opens a SharePoint site, not a file. ${LINK_KEPT}` },
+  sharepoint_page: KEPT_LINK,
+  sharepoint_list: KEPT_LINK,
+  sharepoint_site: KEPT_LINK,
   // No advice: reading Loop after a grant is not built (tm-page-links contract).
   loop_component: { side: 'tenant', text: 'This is a Loop component, stored in a Loop workspace. Microsoft lets no app read it until a tenant administrator grants the app guest access to Loop containers.' },
   // reason, or reason_subReason
@@ -82,7 +83,7 @@ const CAUSES: Record<string, Cause> = {
     action: `An admin can assign the owner a license that includes OneDrive, or unlock the OneDrive. ${THEN_NEXT}` },
   site_locked: { side: 'tenant', text: 'The file is in a SharePoint site that Microsoft 365 has locked.',
     action: `An admin can unlock the site. ${THEN_NEXT}` },
-  link_kept: { side: 'link', text: 'The attachment is a link to a file in OneDrive or SharePoint. The link itself is kept.' },
+  link_kept: KEPT_LINK,
   // Online Archive folders (archive_provider_gaps)
   archive_folder_gone: { side: 'absent', text: 'Microsoft lists the Online Archive folder, but answers that it does not exist when it is read.', action: ASKED_AGAIN },
   archive_count_gap: { side: 'absent', text: 'Microsoft counts more items in the Online Archive folder than it returns.', action: ASKED_AGAIN },
@@ -98,9 +99,9 @@ const CAUSES: Record<string, Cause> = {
   cid_not_in_mime: { side: 'none', text: 'The messages show pictures that are not in the copy Microsoft returned. The message text is stored.', action: ASKED_AGAIN },
 };
 
-const labelsOf = (side: string): Side[] => (Object.hasOwn(LABELS_OF, side) ? LABELS_OF[side] : LABELS_OF.unclassified);
+const labelsOf = (side: string): CauseSide[] => (Object.hasOwn(LABELS_OF, side) ? LABELS_OF[side] : LABELS_OF.unclassified);
 /** For own words that blame nobody: the backend's side, else the own one. */
-const sideOr = (side: string | undefined, own: Side): Side => (side ? labelsOf(side)[0] : own);
+const sideOr = (side: string | undefined, own: Side): CauseSide => (side ? labelsOf(side)[0] : own);
 
 /** The backend's side decides. The own words stay only where they are on that side; else its sentence, else the raw code. */
 function sided(own: Cause | undefined, side: string | undefined, sentence: string | null | undefined, code: string): Cause {
@@ -119,7 +120,7 @@ function lookup(code: string): { cause?: Cause; status?: number } {
 }
 
 /** Microsoft's answer; `raw` adds the backend's code when the words do not come from it. */
-function answerOf(side: Side, status?: number | null, code?: string | null, raw?: string | false): string | undefined {
+function answerOf(side: CauseSide, status?: number | null, code?: string | null, raw?: string | false): string | undefined {
   const answer = status ? `HTTP ${status}${code ? ` (${code})` : ''}` : code;
   // Who answered is not who is to blame: Microsoft is not named where the cause is the backup's or not proven.
   return [answer && `${side === 'owed' || side === 'unknown' ? 'Answer received:' : 'Microsoft answered'} ${answer}`, raw && `Code: ${raw}`].filter(Boolean).join('. ') || undefined;
@@ -179,8 +180,9 @@ function merge(all: Exclusion[]): Exclusion[] {
 export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[] {
   const out: Exclusion[] = [];
   const add = (cause: Cause, count: number, unit: Exclusion['unit'], rest: Partial<Exclusion> = {}) => {
+    if (cause.side === 'link') return;
     const names = rest.examples ?? [];
-    out.push({ unnamed: 0, ...cause, count, unit: cause.side === 'link' ? 'link' : unit, ...rest,
+    out.push({ unnamed: 0, ...cause, side: cause.side, count, unit, ...rest,
       examples: owner ? (names.length ? names.map((x) => `${owner}, ${x}`) : [owner]) : names });
   };
   const chat = (c: { chatId: string; name?: string | null }) => `${owner ? 'chat' : 'Chat'} “${c.name || c.chatId}”`;
@@ -188,7 +190,7 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
 
   /** Microsoft's answers behind an item: the one attached to it; where no cause is proven, else those of this backup with
       the same status and code (a record stands for every failure with that answer). Never for a cause that is known. */
-  const records = (side: Side, attached: ProviderError | undefined, match: (e: ProviderError) => boolean): ProviderError[] =>
+  const records = (side: CauseSide, attached: ProviderError | undefined, match: (e: ProviderError) => boolean): ProviderError[] =>
     side !== 'unknown' && side !== 'owed' ? []
       : attached ? [attached]
       : side === 'unknown' ? (r.providerErrors ?? []).filter(match) : [];
@@ -294,8 +296,9 @@ export function exclusionsOf(r: BatchChildResource, owner?: string): Exclusion[]
     add({ side: 'tenant', text: 'The user has no Microsoft 365 license for this workload.', action: 'Assign the license; backups then include it on their own.' },
       1, 'backup', { examples: [`${type}: no ${r.licenseHint || 'Microsoft 365'} license`] });
   }
-  const broken = r.archiveGaps || r.mailFolderGaps || r.chatGaps?.incompleteCount;   // the parts are listed above
-  if ((r.status === 'PARTIAL' || r.status === 'FAILED') && !broken && (owner || r.providerErrors?.length)) {
+  // The unfinished parts are listed above. What is settled (refused, tenant) is on finished backups too: it does not explain this.
+  const listed = r.archiveGaps || r.mailFolderGaps || r.chatGaps?.incompleteCount || out.some((g) => g.side === 'owed');
+  if ((r.status === 'PARTIAL' || r.status === 'FAILED') && !listed && (owner || r.providerErrors?.length)) {
     add({ side: 'owed', text: 'The backup did not complete. Its own reason is given with it.' }, 1, 'backup',
       { examples: owner ? [`${type}: ${r.reason || r.status}`] : [], records: r.providerErrors });
   }
@@ -307,8 +310,8 @@ export function collectExclusions(resources: BatchChildResource[]): Exclusion[] 
   return merge(resources.flatMap((p) => [p, ...(p.children ?? [])].flatMap((r) => exclusionsOf(r, p.displayName || p.resourceId))));
 }
 
-/** What is missing from the backup: not the kept links, nor what held nothing to back up. */
-export const leftOut = (groups: Exclusion[]): Exclusion[] => groups.filter((g) => g.side !== 'link' && g.side !== 'none');
+/** What is missing from the backup: not what held nothing to back up. */
+export const leftOut = (groups: Exclusion[]): Exclusion[] => groups.filter((g) => g.side !== 'none');
 
 const STATUS_LINE: Record<string, string> = {
   COMPLETED: 'Completed with exclusions: this backup is finished, and what is listed here is not in it.',
@@ -330,6 +333,8 @@ export const hasLeftOut = (sides: ActivityItem['exclusionSides']): boolean =>
   Object.entries(sides ?? {}).some(([side, count]) => side !== 'none' && (count ?? 0) > 0);
 export const runStatusLabel = (status: string, sides: ActivityItem['exclusionSides']): string =>
   status === 'Done' && hasLeftOut(sides) ? 'Completed with exclusions' : status;
+/** The run's sentence without its closing "Not counted: 24 links with nothing to back up.": kept links are not shown. */
+export const runSummary = (sentence: ActivityItem['exclusionSummary']) => sentence?.replace(/ Not counted: [^.]*\blinks?\b[^.]*\.$/, '');
 
 /** What an admin pastes to support: the whole record, nothing left out. */
 export const recordText = (record: ProviderError): string => JSON.stringify(record, null, 2);

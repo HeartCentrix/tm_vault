@@ -36,11 +36,7 @@ describe('chat files', () => {
   });
 
   it.each([
-    ['external_reference', 'link', 'web page'],
     ['external_tenant', 'none', 'another organization'],
-    ['sharepoint_page', 'link', 'SharePoint page'],
-    ['sharepoint_list', 'link', 'SharePoint list'],
-    ['sharepoint_site', 'link', 'SharePoint site'],
     ['malware', 'refused', 'malware'],
     ['app_content_denied', 'refused', 'denied the download'],
     ['loop_component', 'tenant', 'Loop component'],
@@ -237,6 +233,26 @@ describe('a whole run', () => {
       { side: 'tenant', unit: 'backup', count: 1, examples: ['User 1, OneDrive: no SharePoint license'] }]);
   });
 
+  it('an unfinished workload that lists its unfinished part has no second, general row', () => {
+    const folders = { archiveProviderGaps: [{ kind: 'count_reconciliation_pending', side: 'backup', reason: 'Asked again.', folders: 13, paths: ['/Inbox/2019'] }] };
+    const archive = (over = {}) => row({ type: 'USER_ARCHIVE', status: 'PARTIAL', reason: '13 folders not finished', ...folders, ...over });
+    for (const status of ['PARTIAL', 'FAILED']) {
+      expect(collectExclusions([user(1, [archive({ status })])]).map((g) => [g.side, g.unit, g.count])).toEqual([['owed', 'folder', 13]]);
+    }
+    expect(exclusionsOf(archive({ providerErrors: [{ id: 'a' }] })).map((g) => g.unit)).toEqual(['folder']);
+    // Another workload's part explains nothing here.
+    expect(collectExclusions([user(1, [archive(), row({ type: 'USER_MAIL', status: 'FAILED', reason: 'worker stopped' })])])
+      .map((g) => [g.unit, g.examples[0]])).toEqual([['folder', 'User 1, /Inbox/2019'], ['backup', 'User 1, Mail: worker stopped']]);
+  });
+
+  it('what is settled does not explain an unfinished workload: its own reason stays', () => {
+    const settled = (reason: string, side: string) => row({ status: 'FAILED', reason: 'worker stopped', chatSourceExclusions: { metadataOnlyItems: 1, fileBytesCaptured: false,
+      reasonsTotal: 1, reasons: [{ reason, side, httpStatus: 403, code: null, host: null, files: 1, chats: 1 }] } });
+    for (const [reason, side] of [['malware', 'microsoft'], ['not_found', 'none'], ['sharepoint_page', 'none']]) {
+      expect(collectExclusions([user(1, [settled(reason, side)])])[0]).toMatchObject({ side: 'owed', unit: 'backup', examples: ['User 1, Chats: worker stopped'] });
+    }
+  });
+
   it('is empty when nothing was left out', () => {
     expect(collectExclusions([user(1, [row({}), row({ status: 'NOT_IN_RUN' })])])).toEqual([]);
     expect(exclusionsOf(row({}))).toEqual([]);
@@ -291,24 +307,34 @@ describe('whose side: the backend decides, the own map only fills in for older b
 });
 
 describe('links that are not files', () => {
-  it('side "none" is nobody\'s: a page link stays a kept link, anything else holds nothing to back up', () => {
-    const one = (reason: string, side: string) => exclusionsOf(row({ chatSourceExclusions: { metadataOnlyItems: 1, fileBytesCaptured: false, reasonsTotal: 1, reasons: [
-      { reason, side, text: 'Backend sentence.', httpStatus: 400, code: null, host: null, files: 1, chats: 1, examples: [] }] } }))[0];
-    expect(one('sharepoint_page', 'none').side).toBe('link');
+  const one = (reason: string, side?: string) => exclusionsOf(row({ chatSourceExclusions: { metadataOnlyItems: 1, fileBytesCaptured: false, reasonsTotal: 1, reasons: [
+    { reason, side, text: 'Backend sentence.', httpStatus: 400, code: null, host: null, files: 1, chats: 1, examples: [] }] } }))[0];
+
+  it.each(['external_reference', 'sharepoint_page', 'sharepoint_list', 'sharepoint_site'])('%s is not listed at all, on backups of any build', (reason) => {
+    expect(one(reason, 'none')).toBeUndefined();
+    expect(one(reason)).toBeUndefined();
+    expect(exclusionsOf(chatFile(reason, 400, 'invalidRequest'))).toEqual([]);   // per chat only
+  });
+
+  it('only a proven one is hidden: without a proven cause, or on somebody\'s side, it stays', () => {
+    expect(one('sharepoint_page', 'unclassified')).toMatchObject({ side: 'unknown', count: 1, text: 'Backend sentence.' });
+    expect(one('sharepoint_page', 'martians').side).toBe('unknown');
+    expect(one('sharepoint_page', 'microsoft').side).toBe('refused');
+  });
+
+  it('what else held nothing to back up stays listed, and is not missing', () => {
     expect(one('not_found', 'none').side).toBe('none');
     expect(one('brand_new', 'none')).toMatchObject({ side: 'none', text: 'Backend sentence.' });
-    expect(leftOut([one('sharepoint_page', 'none'), one('not_found', 'none')])).toEqual([]);
-    expect(one('sharepoint_page', 'unclassified').side).toBe('unknown');
+    expect(leftOut([one('not_found', 'none')])).toEqual([]);
   });
 
   const links = (n: number) => ({ reason: 'sharepoint_page', httpStatus: 400, code: 'invalidRequest', host: 'sharepoint', files: n, chats: 1,
     examples: [{ chatId: 'c1', name: 'Project chat', count: n, files: ['Home.aspx'] }] });
-  it('are neutral and not counted as not backed up', () => {
+  it('are in no count, and do not turn up as files without a reason', () => {
     const groups = exclusionsOf(row({ chatSourceExclusions: { metadataOnlyItems: 5, fileBytesCaptured: false, reasonsTotal: 2, reasons: [links(3),
       { reason: 'malware', httpStatus: 403, code: null, host: null, files: 2, chats: 1, examples: [] }] } }));
-    expect(groups.map((g) => [g.side, g.count, g.unit])).toEqual([['refused', 2, 'file'], ['link', 3, 'link']]);
-    expect(totalsLabel(leftOut(groups))).toBe('2 files');
-    expect(groups[1].examples).toEqual(['Chat “Project chat”: Home.aspx and 2 more']);
+    expect(groups.map((g) => [g.side, g.count, g.unit])).toEqual([['refused', 2, 'file']]);
+    expect(totalsLabel(groups)).toBe('2 files');
   });
 });
 
@@ -316,11 +342,11 @@ describe('the other rows a backup records', () => {
   const noted = (kind: string, count: number, over = {}) => ({ kind, count, reason: 'Backend sentence.', httpStatus: null, code: null,
     missing: count, paths: [] as string[], examples: [] as string[], ...over });
 
-  it('link attachments: kept links are neutral, the others say why', () => {
+  it('link attachments: kept links are not listed, the others say why', () => {
     const groups = exclusionsOf(row({ type: 'USER_MAIL', attachmentLinks: [noted('link_kept', 9, { missing: 0 }),
       noted('link_refused_403', 1, { httpStatus: 403, side: 'microsoft' })] }));
-    expect(groups).toMatchObject([{ side: 'refused', count: 1, unit: 'attachment', text: 'Backend sentence.', answer: 'Microsoft answered HTTP 403' },
-      { side: 'link', count: 9, unit: 'link' }]);
+    expect(groups).toMatchObject([{ side: 'refused', count: 1, unit: 'attachment', text: 'Backend sentence.', answer: 'Microsoft answered HTTP 403' }]);
+    expect(groups).toHaveLength(1);
   });
 
   it('group post attachments: names, how many more, and conversations still to read', () => {

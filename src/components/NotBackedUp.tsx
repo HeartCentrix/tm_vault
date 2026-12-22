@@ -90,14 +90,13 @@ function CauseList({ title, groups, open }: { title: string; groups: Exclusion[]
   );
 }
 
-/** What a run or one workload did not back up, and why; then, apart and without blame, what was never a file or is gone. */
+/** What a run or one workload did not back up, and why; then, apart and without blame, what held nothing to back up. */
 export function NotBackedUp({ groups, status, open }: { groups: Exclusion[]; status?: string; open?: boolean }) {
   const missing = leftOut(groups);
   return (
     <>
       {missing.length > 0 && <div className="mini-reason is-note">{statusLine(status)}</div>}
       <CauseList title="Not backed up, and why" groups={missing} open={open} />
-      <CauseList title={SIDE_LABEL.link} groups={groups.filter((g) => g.side === 'link')} open={open} />
       <CauseList title={SIDE_LABEL.none} groups={groups.filter((g) => g.side === 'none')} open={open} />
     </>
   );
