@@ -29,13 +29,13 @@
   margin-left: auto;
 }
 
-/* Left section — search box. Locked at 50% of the toolbar width so the
-   field is always prominent; middle + right share the other half. */
+/* Left section — search box. Half of the toolbar when there is room; on
+   narrow screens it gives way, so Download / Recover stay inside. */
 .recovery-toolbar-search {
   display: flex;
   align-items: center;
   padding: 4px 12px;
-  flex: 0 0 50%;
+  flex: 0 1 50%;
   min-width: 0;
   border-right: 1px solid #e2e8f0;
   background: #fff;
@@ -106,7 +106,11 @@
   align-items: center;
   gap: 8px;
   padding: 4px 12px;
+  /* As wide as the two buttons; a note or an error goes above them. */
+  width: min-content;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .recovery-toolbar-version-label {
   font-size: 12px;
@@ -191,6 +195,7 @@
 
 .recovery-toolbar-btn {
   padding: 8px 18px;
+  white-space: nowrap;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;

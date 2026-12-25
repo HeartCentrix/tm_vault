@@ -262,23 +262,25 @@ export default function RecoveryToolbar({
         {recoverNote && !downloadError && (
           <span className="recovery-toolbar-note" id="recovery-toolbar-note">{recoverNote}</span>
         )}
-        <button
-          type="button"
-          className="recovery-toolbar-btn recovery-toolbar-btn-download"
-          onClick={onDownload}
-          disabled={disableDownload}
-        >
-          {`Download${selectedCount > 0 ? ` (${selectedCount})` : ''}`}
-        </button>
-        <button
-          type="button"
-          className="recovery-toolbar-btn recovery-toolbar-btn-recover"
-          onClick={onRecover}
-          disabled={disableRecover}
-          aria-describedby={recoverNote && !downloadError ? 'recovery-toolbar-note' : undefined}
-        >
-          {`Recover${selectedCount > 0 ? ` (${selectedCount})` : ''}`}
-        </button>
+        <div className="recovery-toolbar-actions">
+          <button
+            type="button"
+            className="recovery-toolbar-btn recovery-toolbar-btn-download"
+            onClick={onDownload}
+            disabled={disableDownload}
+          >
+            {`Download${selectedCount > 0 ? ` (${selectedCount})` : ''}`}
+          </button>
+          <button
+            type="button"
+            className="recovery-toolbar-btn recovery-toolbar-btn-recover"
+            onClick={onRecover}
+            disabled={disableRecover}
+            aria-describedby={recoverNote && !downloadError ? 'recovery-toolbar-note' : undefined}
+          >
+            {`Recover${selectedCount > 0 ? ` (${selectedCount})` : ''}`}
+          </button>
+        </div>
       </div>
     </div>
   );
