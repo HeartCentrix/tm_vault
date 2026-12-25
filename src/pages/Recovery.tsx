@@ -12,6 +12,8 @@ import { folderScope, isCovered, withParentFolders } from '../utils/folderSelect
 import { siteTree, type SiteNode } from '../utils/siteTree';
 import { isTaskKind, taskSelection, type TaskRow } from '../utils/taskTree';
 import { TasksView } from './recovery/taskViews';
+import { CardBoxes } from './recovery/cardBox';
+import { cardText } from '../utils/cardText';
 
 const NO_FOLDERS: Set<string> = new Set();
 const NO_ROWS: SnapshotItemDetail[] = [];
@@ -198,17 +200,12 @@ function isMessageReferenceAttachment(att: any): boolean {
   return MESSAGE_REF_TYPES.has((att?.contentType || '').trim());
 }
 
-/** Teams "Fluid Embed Cards" / Loop components / meeting cards are inline
- *  UI elements (rendered via a `<span itemtype="...">` placeholder in the
- *  message body), not file attachments. Their `name` field is just the
+/** Cards are UI elements, not file attachments. Their `name` field is just the
  *  GUID `itemid`, which surfaces as a useless "9185cd56-..." chip when we
- *  render them in the attachment row. Filter them out — the body
- *  placeholder already conveys "there was a card here". */
-const INLINE_CARD_CONTENT_TYPE_PREFIX = 'application/vnd.microsoft.card.';
-function isInlineCardAttachment(att: any): boolean {
-  const ct = (att?.contentType || '').trim().toLowerCase();
-  return ct.startsWith(INLINE_CARD_CONTENT_TYPE_PREFIX);
-}
+ *  render them in the attachment row. Their text shows in the message
+ *  (CardBoxes). A Loop component is a file: it keeps its chip. */
+const isInlineCardAttachment = (att: any): boolean => cardText(att) !== null;
+const isLoopCard = (contentType?: string | null) => /\.card\.fluidembedcard$/i.test((contentType || '').trim());
 
 /** A chat attachment row only makes sense to render as a chip if it
  *  represents real downloadable content (file reference, image, etc.)
@@ -542,7 +539,7 @@ export function ChatPreview({ item }: { item: any }) {
   const sentAt = raw.createdDateTime || (item as any).date || item.date;
   // Real file/card attachments — excludes messageReference pointers which
   // render as the quote block above the body.
-  const realAttachments = attachments.filter(a => !isMessageReferenceAttachment(a));
+  const realAttachments = attachments.filter(isRenderableChatAttachment);
   const mentions: any[] = raw.mentions || [];
   const isDeleted = raw.deletedDateTime != null;
   // chatTopic / channelName ride at the TOP level of the recovery item
@@ -583,6 +580,7 @@ export function ChatPreview({ item }: { item: any }) {
               ? <div className="chat-body" dangerouslySetInnerHTML={{ __html: sanitizeHtml(bodyContent) }} />
               : <div className="chat-body">{bodyContent || <em>No content</em>}</div>
           }
+          {!isDeleted && <CardBoxes attachments={attachments} />}
           {realAttachments.length > 0 && (
             <div className="chat-attachments">
               {realAttachments.map((a: any, i: number) => (
@@ -590,7 +588,7 @@ export function ChatPreview({ item }: { item: any }) {
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 12, height: 12 }}>
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
                   </svg>
-                  {a.name || 'Attachment'}
+                  {isLoopCard(a.contentType) ? 'Loop component' : a.name || 'Attachment'}
                 </div>
               ))}
             </div>
@@ -1704,6 +1702,7 @@ function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
   // placeholder below has to test the same set or it would stay silent
   // on a row that ends up showing nothing at all.
   const renderableAttachments = rawAttachments.filter(isRenderableChatAttachment);
+  const hasCard = rawAttachments.some(isInlineCardAttachment);
   const [chatAttachments, setChatAttachments] = useState<Array<{
     id: string; name: string; size: number; contentType: string | null;
     isInline: boolean; resolved: boolean; sourceUrl: string | null;
@@ -1760,28 +1759,27 @@ function ChatItemRow({ item, selected, checked, onSelect, onCheck }: {
             so there is nothing to recover — say so explicitly. */}
         <div className="chat-item-text">
           {displayBody}
-          {!displayBody && quotedRefs.length === 0 && renderableAttachments.length === 0 && (
+          {!displayBody && quotedRefs.length === 0 && renderableAttachments.length === 0 && !hasCard && (
             <span className="chat-item-empty">(no message content)</span>
           )}
         </div>
+        <CardBoxes attachments={rawAttachments} />
         {renderableAttachments.length > 0 && (
           <div className="chat-item-attachments" onClick={(e) => e.stopPropagation()}>
             {chatAttachments.length === 0
               ? <span className="email-ol-attach-chip">Attachment{rawAttachments.length === 1 ? '' : 's'} (capturing…)</span>
               : chatAttachments
-                  .filter(a => {
-                    // Mirror the rawAttachments filter so cards that
-                    // sneak through the backend's CHAT_ATTACHMENT row don't
-                    // render a bare GUID chip. The backend persists card
-                    // rows as metadata-only (no blob) and stores the card
-                    // GUID in `name`; the row should not surface as a
-                    // downloadable artefact.
-                    if (!a.contentType) return true;
-                    const ct = a.contentType.trim().toLowerCase();
-                    return !ct.startsWith(INLINE_CARD_CONTENT_TYPE_PREFIX);
-                  })
+                  // Mirror the rawAttachments filter so cards that
+                  // sneak through the backend's CHAT_ATTACHMENT row don't
+                  // render a bare GUID chip. The backend persists card
+                  // rows as metadata-only (no blob) and stores the card
+                  // GUID in `name`; the row should not surface as a
+                  // downloadable artefact.
+                  .filter(a => !isInlineCardAttachment(a))
                   .map((a) => {
-                  const label = a.size ? `${a.name} · ${fmtBytes(a.size)}` : a.name;
+                  // A Loop component that was not captured has only its GUID for a name.
+                  const name = isLoopCard(a.contentType) && !a.resolved ? 'Loop component' : a.name;
+                  const label = a.size ? `${name} · ${fmtBytes(a.size)}` : name;
                   // CHAT_ATTACHMENT with resolved=true → real blob-backed
                   // download. Else fall back to the source contentUrl if
                   // we have one, else a static label.
