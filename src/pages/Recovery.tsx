@@ -10,6 +10,8 @@ import { initialChatSelection } from '../utils/chatSelection';
 import { walkAllPages } from '../utils/folderWalk';
 import { folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
 import { siteTree, type SiteNode } from '../utils/siteTree';
+import { isTaskKind, taskSelection, type TaskRow } from '../utils/taskTree';
+import { TasksView } from './recovery/taskViews';
 
 const NO_FOLDERS: Set<string> = new Set();
 const NO_ROWS: SnapshotItemDetail[] = [];
@@ -105,6 +107,7 @@ function getKindLabel(kind: string): string {
     user_chats: 'Chats',
     user_contacts: 'Contacts',
     user_calendar: 'Calendar',
+    todo: 'To Do',
   };
   if (labels[kind]) return labels[kind];
   if (!kind) return 'Unknown';
@@ -1122,7 +1125,7 @@ export function TodoTaskPreview({ item }: { item: any }) {
             <ul style={{ paddingLeft: 20 }}>
               {linked.map((l: any, i: number) => (
                 <li key={i} style={{ padding: '2px 0' }}>
-                  {l.webUrl ? <a href={l.webUrl} target="_blank" rel="noopener noreferrer">{l.displayName || l.webUrl}</a> : (l.displayName || l.applicationName)}
+                  {/^https?:/i.test(l.webUrl) ? <a href={l.webUrl} target="_blank" rel="noopener noreferrer">{l.displayName || l.webUrl}</a> : (l.displayName || l.applicationName || l.webUrl)}
                 </li>
               ))}
             </ul>
@@ -8193,6 +8196,14 @@ export default function Recovery() {
     onRows: onSiteRows,
     onFolders: setSiteFolders,
   }), [siteFolderSelected, toggleFolderTick, onSiteRows]);
+  // Planner / To Do: ticks are task rows; the plan, bucket and details they need are added at the dialogs.
+  const [taskRows, setTaskRows] = useState<TaskRow[]>([]);
+  const onTaskRows = useCallback((rows: TaskRow[]) => { setTaskRows(rows); setSelectedItems(new Set()); }, []);
+  const tickTasks = useCallback((ids: string[], checked: boolean) => setSelectedItems(prev => {
+    const next = new Set(prev);
+    for (const id of ids) if (checked) next.add(id); else next.delete(id);
+    return next;
+  }), []);
   // Its "clear" (drill in / out) also drops the folder ticks.
   const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
     setSelectedItems(checked ? new Set(ids) : new Set());
@@ -8479,6 +8490,19 @@ export default function Recovery() {
               />
             </div>
           </>
+        );
+      }
+      if (isTaskKind(selectedResource.kind)) {
+        return (
+          <TasksView
+            key={selectedResource.id}
+            kind={selectedResource.kind}
+            snapshotId={selectedSnapshotId}
+            selectedItems={selectedItems}
+            onTick={tickTasks}
+            onRows={onTaskRows}
+            preview={item => <ItemPreview item={item} />}
+          />
         );
       }
       if (selectedResource.kind === 'power_bi') {
@@ -9928,7 +9952,8 @@ export default function Recovery() {
         else if (activeContentType !== 'chats' && genericFolderSelected.size > 0) restoreFolderPaths = selectionScope.folderPaths;
         // Sending the ticked folders as paths: only rows picked outside them go as ids. Any other scope
         // (calendar filter, chats, plain picks) keeps today's id list.
-        const pickedIds = restoreFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : Array.from(selectedItems);
+        const plainIds = isTaskKind(selectedResource?.kind) ? taskSelection(taskRows, selectedItems) : Array.from(selectedItems);
+        const pickedIds = restoreFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : plainIds;
         const downloadFolderPaths: string[] | undefined =
         // Online Archive: export every item in the TICKED folders
         // (folder-level PST). Navigation (archiveFolder) no longer
@@ -9950,7 +9975,7 @@ export default function Recovery() {
           : activeContentType !== 'chats' && genericFolderSelected.size > 0
           ? selectionScope.folderPaths
           : undefined;
-        const downloadIds = downloadFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : Array.from(selectedItems);
+        const downloadIds = downloadFolderPaths === selectionScope.folderPaths ? selectionScope.itemIds : plainIds;
 
         return (
           <>

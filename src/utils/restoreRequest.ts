@@ -1,5 +1,6 @@
 import type { EntraRestoreSelection } from '../components/EntraRestoreForm';
 import type { RestoreRequest, RestoreType } from '../services/restore';
+import { isTaskKind } from './taskTree';
 
 export interface RestoreOptions {
   scope: 'selected' | 'full';
@@ -29,7 +30,8 @@ function isPowerPlatform(options: RestoreOptions): boolean {
 }
 
 function usesMailboxWorkloads(options: RestoreOptions): boolean {
-  return !options.isPowerBiItem && !isPowerPlatform(options) && options.resourceKind !== 'sharepoint_site';
+  return !options.isPowerBiItem && !isPowerPlatform(options) && options.resourceKind !== 'sharepoint_site'
+    && !isTaskKind(options.resourceKind);
 }
 
 function targetValidationError(options: RestoreOptions): string | undefined {
@@ -75,7 +77,7 @@ function restoreTarget(options: RestoreOptions): Pick<RestoreRequest,
 }
 
 function restorePlacement(options: RestoreOptions): Pick<RestoreRequest, 'targetFolder' | 'overwrite'> {
-  const supportsPlacement = !options.isPowerBiItem && !isPowerPlatform(options)
+  const supportsPlacement = !options.isPowerBiItem && !isPowerPlatform(options) && !isTaskKind(options.resourceKind)
     && (options.destination === 'original'
       || (options.destination === 'another'
         && (options.resourceKind === 'onedrive' || options.resourceKind === 'sharepoint_site')));
