@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
-  SnapshotService, CONTENT_TABS, CONTENT_TAB_LABELS, MAX_ENUMERATED_ITEM_IDS, calendarSelectionScope,
+  SnapshotService, CONTENT_TABS, CONTENT_TAB_LABELS, calendarSelectionScope,
   type SnapshotItem, type SnapshotFolder, type ResourceWithBackups, type CalendarEvent, type ContentTab,
   type ContentSnapshotsResponse, type CalendarSelectionScope, type SnapshotItemDetail,
 } from '../services/snapshot';
@@ -9,7 +9,7 @@ import { type RecoveryItem } from '../services/recovery';
 import { initialChatSelection } from '../utils/chatSelection';
 import { walkAllPages } from '../utils/folderWalk';
 import { folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
-import { containerIds, siteTree, type SiteNode } from '../utils/siteTree';
+import { siteTree, type SiteNode } from '../utils/siteTree';
 
 const NO_FOLDERS: Set<string> = new Set();
 const NO_ROWS: SnapshotItemDetail[] = [];
@@ -3418,8 +3418,8 @@ interface SiteSelection {
   onTick: (path: string) => void;
   /** Rows the view has loaded: lets ticked folders show them ticked and turns an untick into an exclusion. */
   onRows: (rows: Array<{ id: string; folderPath?: string | null }>) => void;
-  /** Every folder with its own (non-rolled-up) item count: the selection count. And the list rows. */
-  onFolders: (folders: SnapshotFolder[], lists: SnapshotItemDetail[]) => void;
+  /** Every folder with its own (non-rolled-up) item count: the selection count. */
+  onFolders: (folders: SnapshotFolder[]) => void;
 }
 
 // Rows per request in the SharePoint / group Files view. The view never holds a whole site: it lists
@@ -3487,7 +3487,7 @@ function SharePointView({
         if (cancelled) return;
         setLists(listRows);
         setSpFolders(folderRows);
-        onFolders?.(folderRows, listRows);
+        onFolders?.(folderRows);
       })
       .catch(err => { if (!cancelled) { setItemsError(err.message || 'Failed to load files'); setLists([]); setSpFolders([]); } })
       .finally(() => { if (!cancelled) setItemsLoading(false); });
@@ -6933,7 +6933,6 @@ export default function Recovery() {
   // SharePoint site / group Files view: ticked folder paths and the site's folder counts.
   const [siteFolderSelected, setSiteFolderSelected] = useState<Set<string>>(new Set());
   const [siteFolders, setSiteFolders] = useState<SnapshotFolder[]>([]);
-  const [siteLists, setSiteLists] = useState<SnapshotItemDetail[]>([]);
 
   // Merge current searchParams with a partial patch and push a new history
   // entry so the browser back/forward buttons walk back/forward through state
@@ -8188,15 +8187,12 @@ export default function Recovery() {
     const add = rows.filter(r => isCovered(r.folderPath || '', ticked) && !excluded.has(r.id)).map(r => r.id);
     if (add.length) setSelectedItems(prev => new Set([...prev, ...add]));
   }, []);
-  const onSiteFolders = useCallback((folders: SnapshotFolder[], lists: SnapshotItemDetail[]) => {
-    setSiteFolders(folders); setSiteLists(lists);
-  }, []);
   const siteSelection = useMemo<SiteSelection>(() => ({
     ticked: siteFolderSelected,
     onTick: (path: string) => toggleFolderTick(path, siteFolderSelected, setSiteFolderSelected),
     onRows: onSiteRows,
-    onFolders: onSiteFolders,
-  }), [siteFolderSelected, toggleFolderTick, onSiteRows, onSiteFolders]);
+    onFolders: setSiteFolders,
+  }), [siteFolderSelected, toggleFolderTick, onSiteRows]);
   // Its "clear" (drill in / out) also drops the folder ticks.
   const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
     setSelectedItems(checked ? new Set(ids) : new Set());
@@ -9917,12 +9913,6 @@ export default function Recovery() {
         // un-tick — the resolver subtracts exclusions from the union, so
         // an id in both lists would be dropped).
         const folderExclusions = selectionScope.excludedItemIds.filter(id => !selectedItems.has(id));
-        // A ticked subsite's path also holds the rows of its lists themselves: never items to restore.
-        // ponytail: past the body limit (~700 subsites ticked at once) the rest is reported as not restored;
-        // the restore worker skipping SHAREPOINT_LIST rows, as the export does, would end this list.
-        if (siteFolderSelected.size > 0) {
-          folderExclusions.push(...containerIds(siteLists, selectionScope.folderPaths).slice(0, MAX_ENUMERATED_ITEM_IDS));
-        }
         // Restore / download read the open tab's OWN backup (Mail, Contacts, Calendar, Archive… are
         // separate child resources of a user), as the Online Archive always did. selectedSnapshotId can be
         // a sibling's (Adele's view sat on her Calendar backup while Mail was still running), and the

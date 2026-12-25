@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isCovered } from './folderSelection';
-import { containerIds, siteTree, type SiteListRow, type SiteNode } from './siteTree';
+import { siteTree, type SiteListRow, type SiteNode } from './siteTree';
 
 const HOST = 'contoso.sharepoint.com';
 const MAIN = `${HOST}/col/main`;
@@ -153,12 +153,5 @@ describe('siteTree', () => {
     expect(root).toHaveLength(201);
     expect(root.reduce((n, x) => n + x.count, 0)).toBe(F.length);
     expect(ms).toBeLessThan(1500);
-  });
-});
-
-describe('containerIds', () => {
-  it('names the list rows a subsite tick would hand to the restore as items', () => {
-    expect(containerIds(lists, ['Projects'])).toEqual(['pro:Documents', 'pro:Tasks', 'proarc:Documents']);
-    expect(containerIds(lists, ['Team/lists/Documents'])).toEqual([]);
   });
 });

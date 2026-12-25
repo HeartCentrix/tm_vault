@@ -94,7 +94,7 @@ test('the subsites of a backup are on the page, at any depth, with their files',
   await expect(folder(page, 'tmv-shape-list-top')).toHaveCount(1);
 });
 
-test('a ticked subsite restores all of it, nothing beside it, and no list row as an item', async ({ page }) => {
+test('a ticked subsite restores all of it, nothing beside it', async ({ page }) => {
   const calls = await serve(page, nested);
   await page.goto(recovery);
   const before = calls.length;
@@ -112,8 +112,6 @@ test('a ticked subsite restores all of it, nothing beside it, and no list row as
   const sent = calls.find(c => c.method === 'POST')!.body;
   expect(sent.folderPaths).toEqual(['Projects']);
   expect(sent.itemIds ?? []).toEqual([]);
-  expect([...sent.excludedItemIds!].sort()).toEqual(nested.rows.filter(r => r.itemType === 'SHAREPOINT_LIST'
-    && label(r.folderPath).split('/')[0] === 'Projects').map(r => r.id).sort());
 });
 
 test('the header box takes the whole page, subsites included', async ({ page }) => {

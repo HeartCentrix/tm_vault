@@ -1,7 +1,6 @@
 // The sites inside one SharePoint backup. Every stored folder is "<label>/lists/<list or library>/…"; the
 // label is the site's title, below the first level the path of titles ("Projects/Archive"). A path does not
 // say which label is the main site, or where a title that holds "/" ends: the backup's list rows do.
-import { isCovered } from './folderSelection';
 
 export interface SiteListRow {
   id: string;
@@ -146,11 +145,4 @@ export function siteTree(
       return [...subsites.sort(byName), ...own.sort(byName)];
     },
   };
-}
-
-/** The list rows themselves lie in "<label>/lists", so the path of a whole subsite takes them along. They are
- *  no items: a restore counts each one as failed. Their ids go with the request as exclusions. */
-export function containerIds(lists: SiteListRow[], folderPaths: Iterable<string>): string[] {
-  const paths = new Set(folderPaths);
-  return lists.filter(l => isCovered(l.folderPath || '', paths)).map(l => l.id);
 }
