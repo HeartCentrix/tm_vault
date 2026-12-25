@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { EntraIcon } from './EntraIcon';
 import './EntraForm.css';
 
@@ -48,10 +48,10 @@ export function EntraDownloadForm({
 
   // Populate the parent with the default (all-selected) payload on mount so
   // Download works even if the user never touches the form.
-  useEffect(() => {
+  const publishDefaults = useEffectEvent(() => {
     onChange({ sections: ALL_SECTIONS.map((s) => s.id), format: 'json', includeNestedDetail: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  });
+  useEffect(() => { publishDefaults(); }, []);
 
   const toggleSection = (id: string) => {
     const next = new Set(sections);

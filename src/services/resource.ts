@@ -1,3 +1,5 @@
+import type { ResourcePage } from './apiModels';
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 /**
@@ -48,7 +50,7 @@ export interface ResourceItem {
   external_id: string;
   name: string;
   email?: string;
-  data: Record<string, any>;
+  data: Record<string, unknown>;
   /** SharePoint site backed by an M365 group / Teams channel. Group
    * backups don't capture site content, so these are listed (badged)
    * rather than hidden behind the Groups & Teams tab. */
@@ -85,12 +87,8 @@ export interface UnbackableWorkload {
   license_hint?: string | null; // e.g. "Exchange Online"
 }
 
-export interface ResourceListResponse {
-  item_number: number;
-  page_number: number;
-  next_page_token: string | null;
-  items: ResourceItem[];
-}
+/** item_number counts all matching resources. */
+export type ResourceListResponse = ResourcePage<ResourceItem>;
 
 // Map Protection tabs to backend resource types (must match ResourceType enum in DB)
 //
@@ -283,7 +281,7 @@ export async function getResources(
     // displayed count.
     const fetchByType = async (type: string, p: number, s: number): Promise<ResourceListResponse> => {
       const res = await fetch(byTypeUrl(type, p, s), { headers, cache: 'no-store' });
-      if (!res.ok) throw new Error(`Failed to fetch resources for type ${type}: ${res.statusText}`);
+      if (!res.ok) throw await apiError(res, `Failed to fetch resources for type ${type}`);
       return res.json();
     };
 
@@ -343,7 +341,7 @@ export async function getResources(
   const sep = url.includes('?') ? '&' : '?';
   url = `${url}${sep}_t=${Date.now()}`;
   const res = await fetch(url, { headers, cache: 'no-store' });
-  if (!res.ok) throw new Error(`Failed to fetch resources: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch resources');
 
   const data = await res.json();
   return data;
@@ -373,7 +371,7 @@ export async function getResourcesByType(
         'Cached tenant is stale — re-select your tenant and retry',
       );
     }
-    throw new Error(`Failed to fetch ${resourceType} resources: ${res.statusText}`);
+    throw await apiError(res, `Failed to fetch ${resourceType} resources`);
   }
 
   return res.json();
@@ -385,7 +383,7 @@ export async function assignPolicy(resourceId: string, policyId: string): Promis
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ policyId }),
   });
-  if (!res.ok) throw new Error(`Failed to assign policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to assign policy');
 }
 
 export async function unassignPolicy(resourceId: string): Promise<void> {
@@ -394,49 +392,12 @@ export async function unassignPolicy(resourceId: string): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
-  if (!res.ok) throw new Error(`Failed to unassign policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to unassign policy');
 }
 
-/**
- * Build an Error carrying the backend's JSON `detail` (the FastAPI error
- * convention) so callers can surface the real reason — e.g. a 403's
- * "Administrator role required" — instead of a bare statusText, which for
- * 403 is just "Forbidden" and told the user nothing.
- */
-export async function apiError(res: Response, fallback: string): Promise<Error> {
-  let detail = '';
-  try {
-    const body = await res.clone().json();
-    const d = body?.detail;
-    if (typeof d === 'string') {
-      detail = d;
-    } else if (Array.isArray(d)) {
-      // FastAPI 422 validation errors arrive as an array of
-      // {loc, msg, type} objects. Render "field: message" lines — the
-      // previous JSON.stringify put the raw Pydantic list in the banner,
-      // and against the deployed backend EVERY select-all-matching
-      // attempt hits this shape (its BulkAssignRequest still requires
-      // resourceIds) until the filter-capable backend ships.
-      detail = d
-        .map((e) => {
-          const msg = typeof e?.msg === 'string' ? e.msg : '';
-          if (!msg) return '';
-          const loc = Array.isArray(e?.loc)
-            ? e.loc.filter((p: unknown) => typeof p === 'string' && p !== 'body').join('.')
-            : '';
-          return loc ? `${loc}: ${msg}` : msg;
-        })
-        .filter(Boolean)
-        .join('; ');
-    }
-    // Any other non-string detail shape: leave `detail` empty and fall
-    // through to the statusText fallback rather than dumping serialized
-    // JSON at the user.
-  } catch { /* body was not JSON — fall through to statusText */ }
-  return new Error(detail || `${fallback}: ${res.status} ${res.statusText}`);
-}
+export { apiError } from './apiError';
 
-export async function bulkAssignPolicy(resourceIds: string[], policyId: string): Promise<{ assigned: number; not_found: string[] }> {
+export async function bulkAssignPolicy(resourceIds: string[], policyId: string): Promise<{ assigned: number; unassigned?: number; not_found: string[] }> {
   const res = await fetch(API.RESOURCES.BULK_ASSIGN, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -464,6 +425,9 @@ export interface BulkAssignFilter {
 export interface BulkAssignByFilterResult {
   matched: number;
   assigned: number; // 0 when dryRun
+  unassigned?: number;
+  targetCount?: number;
+  scopeToken?: string;
   dryRun: boolean;
 }
 
@@ -477,12 +441,14 @@ export interface BulkAssignByFilterResult {
 export async function bulkAssignPolicyByFilter(
   filter: BulkAssignFilter,
   policyId: string,
-  dryRun: boolean = false,
+  dryRun: boolean,
+  expectedScope?: string,
 ): Promise<BulkAssignByFilterResult> {
+  if (!dryRun && !expectedScope) throw new Error('Preview the selection before applying the policy.');
   const res = await fetch(API.RESOURCES.BULK_ASSIGN, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filter, policyId, dryRun }),
+    body: JSON.stringify({ filter, policyId, dryRun, guardScope: true, expectedScope }),
   });
   if (!res.ok) throw await apiError(res, 'Failed to bulk assign policy');
   return res.json();
@@ -494,7 +460,7 @@ export async function bulkUnassignPolicy(resourceIds: string[]): Promise<{ unass
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ resourceIds }),
   });
-  if (!res.ok) throw new Error(`Failed to bulk unassign policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to bulk unassign policy');
   return res.json();
 }
 
@@ -504,7 +470,7 @@ export async function archiveResource(resourceId: string): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
-  if (!res.ok) throw new Error(`Failed to archive resource: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to archive resource');
 }
 
 export async function unarchiveResource(resourceId: string): Promise<void> {
@@ -513,7 +479,7 @@ export async function unarchiveResource(resourceId: string): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
-  if (!res.ok) throw new Error(`Failed to unarchive resource: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to unarchive resource');
 }
 
 export async function deleteResource(resourceId: string): Promise<void> {
@@ -521,7 +487,7 @@ export async function deleteResource(resourceId: string): Promise<void> {
     method: 'DELETE',
     headers: {},
   });
-  if (!res.ok) throw new Error(`Failed to delete resource: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to delete resource');
 }
 
 export async function triggerBackup(resourceId: string, fullBackup: boolean = false): Promise<{ jobId: string; status: string; resourceId: string }> {
@@ -530,7 +496,7 @@ export async function triggerBackup(resourceId: string, fullBackup: boolean = fa
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ resourceId, fullBackup, priority: 1 }),
   });
-  if (!res.ok) throw new Error(`Failed to trigger backup: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to trigger backup');
   return res.json();
 }
 
@@ -548,7 +514,7 @@ export async function getResourceProgress(resourceId: string): Promise<ResourceP
   const res = await fetch(`${API.BASE_URL}/progress/resource/${resourceId}`, {
     headers: {},
   });
-  if (!res.ok) throw new Error(`Failed to get progress: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to get progress');
   return res.json();
 }
 
@@ -556,7 +522,7 @@ export async function getAllProgress(tenantId: string): Promise<ResourceProgress
   const res = await fetch(`${API.BASE_URL}/progress/resources?tenant_id=${tenantId}`, {
     headers: {},
   });
-  if (!res.ok) throw new Error(`Failed to get all progress: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to get all progress');
   const data = await res.json();
   return data.resources || [];
 }
@@ -567,7 +533,7 @@ export async function triggerBatchBackup(resourceIds: string[]): Promise<{ jobId
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ resourceIds, priority: 1 }),
   });
-  if (!res.ok) throw new Error(`Failed to trigger batch backup: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to trigger batch backup');
   return res.json();
 }
 
@@ -583,8 +549,7 @@ export async function triggerDatasourceBackup(
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(errText || `Failed to trigger datasource backup: ${res.statusText}`);
+    throw await apiError(res, 'Failed to trigger datasource backup');
   }
 
   return res.json();
@@ -610,7 +575,7 @@ export async function triggerDiscovery(
         'Cached tenant is stale — re-select your tenant and retry',
       );
     }
-    throw new Error(`Failed to trigger discovery: ${res.statusText}`);
+    throw await apiError(res, 'Failed to trigger discovery');
   }
 
   return res.json();
@@ -635,7 +600,7 @@ export async function backupUserWithDiscovery(
     },
   );
   if (!res.ok) {
-    throw new Error(`Failed to queue user backup: ${res.statusText}`);
+    throw await apiError(res, 'Failed to queue user backup');
   }
   return res.json();
 }
@@ -658,7 +623,7 @@ export async function discoverUserContent(
     },
   );
   if (!res.ok) {
-    throw new Error(`Failed to discover user content: ${res.statusText}`);
+    throw await apiError(res, 'Failed to discover user content');
   }
   return res.json();
 }

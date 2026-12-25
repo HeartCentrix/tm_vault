@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { EntraIcon } from './EntraIcon';
 import './EntraForm.css';
 
@@ -51,15 +51,15 @@ export function EntraRestoreForm({
 
   // Emit the initial selection once so the parent always has a populated
   // payload even if the user clicks Recover without touching the form.
-  useEffect(() => {
+  const publishDefaults = useEffectEvent(() => {
     onChange({
       recoverMode: 'selected',
       sections: RESTORABLE_SECTIONS.map((s) => s.id),
       includeGroupMembership: true,
       includeAuMembership: true,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  });
+  useEffect(() => { publishDefaults(); }, []);
 
   const emit = (next: Partial<EntraRestoreSelection>) => {
     onChange({

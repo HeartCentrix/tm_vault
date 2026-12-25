@@ -1,10 +1,11 @@
+import { toggleSelection } from '../utils/toggleSelection';
+import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import './RestoreModal.css';
 import { RestoreService } from '../services/restore';
 import { buildRestoreRequest, getRestoreValidationError, type RestoreOptions } from '../utils/restoreRequest';
 import { getResourcesByType, type ResourceItem } from '../services/resource';
-import { fmtLocalDate } from '../utils/datetime';
 import { EntraRestoreForm, type EntraRestoreSelection } from './EntraRestoreForm';
 
 interface RestoreModalProps {
@@ -77,7 +78,7 @@ export function RestoreModal({ isOpen, onClose, itemIds, snapshotIds, itemName, 
   const [success, setSuccess] = useState<string | null>(null);
   const [entraSelection, setEntraSelection] = useState<EntraRestoreSelection | null>(null);
 
-  const isPowerBiItem = Boolean(itemType?.startsWith('POWER_BI'));
+  const isPowerBiItem = resourceKind === 'power_bi' || Boolean(itemType?.startsWith('POWER_BI'));
   // Power Platform coverage: canvas/model-driven apps, flows, and DLP policies.
   // Apps/flows need an environment picker when restoring to a different environment;
   // DLP is tenant-scoped so it only supports in-place replay.
@@ -270,11 +271,7 @@ export function RestoreModal({ isOpen, onClose, itemIds, snapshotIds, itemName, 
   }
 
   const toggleWorkload = (w: Workload) => {
-    setWorkloads(prev => {
-      const next = new Set(prev);
-      next.has(w) ? next.delete(w) : next.add(w);
-      return next;
-    });
+    setWorkloads(prev => toggleSelection(prev, w));
   };
 
   const handleRecover = async () => {
@@ -303,9 +300,7 @@ export function RestoreModal({ isOpen, onClose, itemIds, snapshotIds, itemName, 
     }
   };
 
-  const dateLabel = snapshotDate
-    ? fmtLocalDate(snapshotDate, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
-    : '';
+  const dateLabel = pointLabel(snapshotDate);
 
   if (success) {
     return (

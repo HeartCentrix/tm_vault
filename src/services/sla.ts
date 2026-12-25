@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 export interface SlaPolicy {
@@ -142,8 +143,8 @@ export async function getSlaPoliciesPage(
   if (opts?.offset != null) queryParams.set('offset', String(opts.offset));
   const url = queryParams.size ? `${API.POLICIES.LIST}?${queryParams.toString()}` : API.POLICIES.LIST;
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch SLA policies: ${res.statusText}`);
-  const body: any = await res.json();
+  if (!res.ok) throw await apiError(res, 'Failed to fetch SLA policies');
+  const body: SlaPolicy[] | PoliciesPage = await res.json();
   if (Array.isArray(body)) {
     // Legacy server — wrap to match the new shape.
     return { items: body as SlaPolicy[], total: body.length, limit: body.length, offset: 0 };
@@ -158,7 +159,7 @@ export async function getSlaPoliciesPage(
 function newIdempotencyKey(): string {
   // crypto.randomUUID is ubiquitous in modern browsers + Vite tooling.
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return (crypto as any).randomUUID();
+    return crypto.randomUUID();
   }
   return `idem-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
@@ -179,8 +180,7 @@ export async function createSlaPolicy(
   if (!res.ok) {
     // Surface the server's typed validation error so the wizard can
     // show field-level guidance instead of generic "failed".
-    const detail = await res.text().catch(() => res.statusText);
-    throw new Error(`Failed to create SLA policy: ${res.status} ${detail}`);
+    throw await apiError(res, 'Failed to create SLA policy');
   }
   return res.json();
 }
@@ -204,22 +204,21 @@ export async function updateSlaPolicy(
     );
   }
   if (!res.ok) {
-    const detail = await res.text().catch(() => res.statusText);
-    throw new Error(`Failed to update SLA policy: ${res.status} ${detail}`);
+    throw await apiError(res, 'Failed to update SLA policy');
   }
   return res.json();
 }
 
 export async function deleteSlaPolicy(id: string): Promise<void> {
   const res = await fetch(API.POLICIES.DELETE(id), { method: 'DELETE' });
-  if (!res.ok) throw new Error(`Failed to delete SLA policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to delete SLA policy');
 }
 
 // ── Exclusions ───────────────────────────────────────────────────────────────
 
 export async function getExclusions(policyId: string): Promise<SlaExclusion[]> {
   const res = await fetch(API.POLICIES.EXCLUSIONS(policyId));
-  if (!res.ok) throw new Error(`Failed to fetch exclusions: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch exclusions');
   return res.json();
 }
 
@@ -229,20 +228,20 @@ export async function createExclusion(policyId: string, data: Partial<SlaExclusi
     headers: JSON_HEADERS,
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error(`Failed to create exclusion: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to create exclusion');
   return res.json();
 }
 
 export async function deleteExclusion(policyId: string, exclusionId: string): Promise<void> {
   const res = await fetch(API.POLICIES.EXCLUSION(policyId, exclusionId), { method: 'DELETE' });
-  if (!res.ok) throw new Error(`Failed to delete exclusion: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to delete exclusion');
 }
 
 // ── Resource Groups ──────────────────────────────────────────────────────────
 
 export async function listResourceGroups(tenantId: string): Promise<ResourceGroup[]> {
   const res = await fetch(`${API.RESOURCE_GROUPS.LIST}?tenantId=${encodeURIComponent(tenantId)}`);
-  if (!res.ok) throw new Error(`Failed to list resource groups: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to list resource groups');
   return res.json();
 }
 
@@ -252,7 +251,7 @@ export async function createResourceGroup(data: Partial<ResourceGroup>): Promise
     headers: JSON_HEADERS,
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error(`Failed to create resource group: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to create resource group');
   return res.json();
 }
 
@@ -262,13 +261,13 @@ export async function updateResourceGroup(id: string, data: Partial<ResourceGrou
     headers: JSON_HEADERS,
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error(`Failed to update resource group: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to update resource group');
   return res.json();
 }
 
 export async function deleteResourceGroup(id: string): Promise<void> {
   const res = await fetch(API.RESOURCE_GROUPS.DELETE(id), { method: 'DELETE' });
-  if (!res.ok) throw new Error(`Failed to delete resource group: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to delete resource group');
 }
 
 export async function attachPolicyToGroup(groupId: string, policyId: string): Promise<void> {
@@ -277,10 +276,10 @@ export async function attachPolicyToGroup(groupId: string, policyId: string): Pr
     headers: JSON_HEADERS,
     body: JSON.stringify({ policyId }),
   });
-  if (!res.ok) throw new Error(`Failed to attach policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to attach policy');
 }
 
 export async function detachPolicyFromGroup(groupId: string, policyId: string): Promise<void> {
   const res = await fetch(API.RESOURCE_GROUPS.DETACH_POLICY(groupId, policyId), { method: 'DELETE' });
-  if (!res.ok) throw new Error(`Failed to detach policy: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to detach policy');
 }

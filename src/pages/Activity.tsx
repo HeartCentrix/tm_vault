@@ -1,6 +1,14 @@
+import { AuditActor } from '../components/AuditActor';
+import { retentionActions } from '../services/retentionActions';
+import { RetentionAudit } from '../components/RetentionAudit';
+import { exportActions, recoveryActions } from '../services/recoveryActions';
+import { downloadActions } from '../services/downloadActions';
+import { DownloadAudit } from '../components/DownloadAudit';
+import { RecoveryAudit } from '../components/RecoveryAudit';
+import { AdminAudit } from '../components/AdminAudit';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { getActivities, downloadActivityCSV, cancelJob, retryIncompleteResources, type ActivityItem as ActivityItemType, type ActivityListParams } from '../services/activity';
+import { activityNotice, getActivities, downloadActivityCSV, cancelJob, retryIncompleteResources, type ActivityItem as ActivityItemType, type ActivityListParams } from '../services/activity';
 import { getAudits, getAuditDetails, getRiskSignals, downloadAuditCSV, type AuditItem as AuditItemType, type AuditListParams, type AuditDetailsResponse, type RiskSignalItem, type RiskSignalParams } from '../services/audit';
 import { usePersistentTab } from '../hooks/usePersistentTab';
 import { fmtLocal } from '../utils/datetime';
@@ -21,6 +29,7 @@ const ACTIVITY_OPERATIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'BACKUP', label: 'Backup' },
   { value: 'RESTORE', label: 'Restore' },
   { value: 'EXPORT', label: 'Export' },
+  { value: 'DOWNLOAD', label: 'Download' },
   { value: 'DISCOVERY', label: 'Discovery' },
 ];
 
@@ -43,6 +52,7 @@ export default function Activity() {
 
   // Audit filters
   const [auditActorType, setAuditActorType] = useState('');
+  const [retentionRunId, setRetentionRunId] = useState('');
   const [auditAction, setAuditAction] = useState('');
 
   // Risk filters
@@ -80,25 +90,21 @@ export default function Activity() {
   // Server-reported "another page exists". Authoritative for enabling Next:
   // a `total` we don't trust must never be able to hide history (BUG-001 —
   // the endpoint reported rows-fetched, so Next died at page 2 of ~6).
+  const [taskNotice, setTaskNotice] = useState('');
+  const [downloadError, setDownloadError] = useState('');
   const [taskHasMore, setTaskHasMore] = useState(false);
 
   // ── Request coordination (BUG-004 / BUG-005) ─────────────────────────
-  // The 8s silent poll used to be built from the closure it was created in,
-  // so the tick fired immediately after a filter change went out WITHOUT the
-  // new params and repainted the grid with unfiltered rows. Filters live in
-  // a ref so the poll always reads current state, and every request carries
-  // a generation number so a slow earlier response can never land last.
-  const filtersRef = useRef({ startDate: '', endDate: '', taskOperation: '', taskStatus: '', taskPage: 1 });
-  useEffect(() => {
-    filtersRef.current = { startDate, endDate, taskOperation, taskStatus, taskPage };
-  }, [startDate, endDate, taskOperation, taskStatus, taskPage]);
-  const reqGenRef = useRef(0);
+  // An action can finish after the operator changes filters. Refresh the current view.
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const refresh = () => setRefreshVersion(version => version + 1);
+  const [refreshError, setRefreshError] = useState<'load' | 'poll' | null>(null);
   const inFlightRef = useRef<AbortController | null>(null);
 
   // Modal
   const [selectedAudit, setSelectedAudit] = useState<AuditDetailsResponse | null>(null);
   const [showModal, setShowModal] = useState(false);
-  const [rawDetails, setRawDetails] = useState<Record<string, any> | null>(null);
+  const [rawDetails, setRawDetails] = useState<Record<string, unknown> | null>(null);
   const [showRawModal, setShowRawModal] = useState(false);
 
   // Tracks job IDs we're awaiting a cancel response for, so the cross button
@@ -175,78 +181,20 @@ export default function Activity() {
   // vars, and keep the lookups intact for any future per-tenant toggle.
   void routeTenantId; void routeServiceType; void selectedSourceTenantId; void selectedSourceType;
 
-  useEffect(() => {
-    fetchData();
-  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, riskLevel, taskPage, auditPage, riskPage, riskSort, riskOrder]);
-
-  // Silent polling — every 8s while the current list contains any
-  // in-flight backup/restore (In Progress). Auto-stops the moment every
-  // row settles on a terminal state, so the browser isn't hammering the
-  // endpoint 24/7. Keyed to `activities` so it re-arms whenever the
-  // list changes. The tick uses a direct fetch with `_silent=1` so the
-  // gateway's uvicorn access-log filter suppresses the noise.
-  useEffect(() => {
-    if (viewType !== 'tasks') return;
-    const anyLive = activities.some(a => copyWorkProgress(a).status === 'In Progress');
-    if (!anyLive) return;
-    let pollController: AbortController | null = null;
-    const t = setInterval(async () => {
-      if (inFlightRef.current) return;
-      const ctl = new AbortController();
-      pollController = ctl;
-      inFlightRef.current = ctl;
-      // Read filters from the ref, never from this closure — the effect is
-      // keyed on `activities`, so its closure is stale the instant a filter
-      // changes (BUG-004: start_date was dropped from the very next tick).
-      const f = filtersRef.current;
-      const gen = ++reqGenRef.current;
-      try {
-        const params = new URLSearchParams({
-          page: String(f.taskPage), size: String(pageSize), _silent: '1',
-        });
-        if (f.startDate) params.set('start_date', f.startDate);
-        if (f.endDate) params.set('end_date', f.endDate);
-        if (f.taskOperation) params.set('operation', f.taskOperation);
-        if (f.taskStatus) params.set('status', f.taskStatus);
-        const res = await fetch(`${API.ACTIVITY.LIST}?${params}`, { signal: ctl.signal });
-        if (!res.ok) return;
-        const data = await res.json();
-        // Someone (a filter change, a page change, another poll) issued a
-        // newer request while this one was in flight — drop it. Correct
-        // params alone don't fix the race; a slow early response can still
-        // land last and repaint the grid with results nobody asked for.
-        if (gen !== reqGenRef.current) return;
-        setActivities(data.items || []);
-        if (typeof data.total === 'number') setTaskTotal(data.total);
-        setTaskHasMore(Boolean(data.has_more));
-      } catch { /* ignore transient errors */ }
-      finally {
-        if (inFlightRef.current === ctl) inFlightRef.current = null;
-        if (pollController === ctl) pollController = null;
-      }
-    }, 8000);
-    return () => {
-      clearInterval(t);
-      pollController?.abort();
-      if (inFlightRef.current === pollController) inFlightRef.current = null;
-    };
-    // No exhaustive-deps suppression needed any more: the filters this
-    // callback used to close over now come from filtersRef, so [activities,
-    // viewType] really is the complete dependency list. The suppression was
-    // hiding the stale closure, not tolerating it.
-  }, [activities, viewType]);
-
-  const fetchData = useCallback(async () => {
+  // Polling and foreground loads use the same filters, mapping and request ownership.
+  const fetchData = useCallback(async (silent = false) => {
+    if (silent && inFlightRef.current) return;
     // An inverted range can only ever return nothing, and "No activities
     // found" reads as "there was no backup activity" — a dangerous
     // misreading in an audit tool. Don't issue the request at all (BUG-006).
     if (dateRangeInvalid) {
       inFlightRef.current?.abort();
       inFlightRef.current = null;
-      reqGenRef.current++;
       setActivities([]); setAudits([]); setRiskSignals([]);
       setTaskTotal(0); setAuditTotal(0); setRiskTotal(0);
       setTaskHasMore(false);
+      setTaskNotice('');
+      setRefreshError(null);
       setLoading(false);
       return;
     }
@@ -254,11 +202,15 @@ export default function Activity() {
     inFlightRef.current?.abort();
     const ctl = new AbortController();
     inFlightRef.current = ctl;
-    const gen = ++reqGenRef.current;
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+      setDownloadError('');
+      setRefreshError(null);
+    }
     try {
       if (viewType === 'tasks') {
         const params: ActivityListParams = {
+          silent,
           tenantId: effectiveTenantId,
           serviceType: effectiveServiceType,
           startDate,
@@ -269,20 +221,23 @@ export default function Activity() {
           size: pageSize,
         };
         const response = await getActivities(params, ctl.signal);
-        if (gen !== reqGenRef.current) return;
+        if (ctl.signal.aborted) return;
         setActivities(response.items);
         setTaskTotal(response.total);
         setTaskHasMore(response.has_more);
+        setTaskNotice(activityNotice(response));
       } else if (viewType === 'audit') {
         const params: AuditListParams = {
           startDate,
           endDate,
           actorType: auditActorType || undefined,
           action: auditAction || undefined,
+          retentionRunId: retentionRunId || undefined,
           page: auditPage,
           size: pageSize,
         };
-        const response = await getAudits(params);
+        const response = await getAudits(params, ctl.signal);
+        if (ctl.signal.aborted) return;
         setAudits(response.items);
         setAuditTotal(response.total);
       } else {
@@ -296,25 +251,41 @@ export default function Activity() {
           sort: riskSort,
           order: riskOrder,
         };
-        const response = await getRiskSignals(params);
+        const response = await getRiskSignals(params, ctl.signal);
+        if (ctl.signal.aborted) return;
         setRiskSignals(response.items);
         setRiskTotal(response.total);
       }
-    } catch (error) {
-      // An abort is us superseding our own request, not a failure.
-      if ((error as { name?: string })?.name === 'AbortError') return;
-      console.error('Failed to fetch data:', error);
+      setRefreshError(null);
+    } catch {
+      if (ctl.signal.aborted) return;
+      setRefreshError(silent ? 'poll' : 'load');
     } finally {
       if (inFlightRef.current === ctl) inFlightRef.current = null;
-      if (gen === reqGenRef.current) setLoading(false);
+      if (!ctl.signal.aborted) setLoading(false);
     }
-  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, riskLevel, taskPage, auditPage, riskPage, minRiskScore, effectiveTenantId, effectiveServiceType, dateRangeInvalid, riskSort, riskOrder]);
+  }, [viewType, startDate, endDate, taskOperation, taskStatus, auditActorType, auditAction, retentionRunId, riskLevel, taskPage, auditPage, riskPage, minRiskScore, effectiveTenantId, effectiveServiceType, dateRangeInvalid, riskSort, riskOrder]);
 
   // Drop any in-flight request when the page unmounts so its response can't
   // resolve into a dead component.
-  useEffect(() => () => { inFlightRef.current?.abort(); }, []);
+  useEffect(() => {
+    void fetchData();
+    return () => {
+      inFlightRef.current?.abort();
+      inFlightRef.current = null;
+    };
+  }, [fetchData, refreshVersion]);
+
+  const liveTasks = viewType === 'tasks' && !dateRangeInvalid && refreshError !== 'load'
+    && activities.some(row => copyWorkProgress(row).status === 'In Progress');
+  useEffect(() => {
+    if (!liveTasks) return;
+    const timer = setInterval(() => { void fetchData(true); }, 8000);
+    return () => clearInterval(timer);
+  }, [liveTasks, fetchData]);
 
   const handleDownload = async () => {
+    setDownloadError('');
     setDownloading(true);
     try {
       const params: Record<string, string> = {};
@@ -328,14 +299,15 @@ export default function Activity() {
         if (taskStatus) params.status = taskStatus;
         const blob = await downloadActivityCSV(params);
         triggerDownload(blob, 'activities.csv');
-      } else {
+      } else if (viewType === 'audit') {
         if (auditActorType) params.actorType = auditActorType;
         if (auditAction) params.action = auditAction;
+        if (retentionRunId) params.retentionRunId = retentionRunId;
         const blob = await downloadAuditCSV(params);
         triggerDownload(blob, 'audit-log.csv');
       }
     } catch (error) {
-      console.error('Failed to download:', error);
+      setDownloadError(error instanceof Error ? error.message : 'CSV download failed. Please retry.');
     } finally {
       setDownloading(false);
     }
@@ -417,6 +389,7 @@ export default function Activity() {
       try {
         const res = await fetch(API.JOBS.RETRY(jobId), { method: 'POST' });
         if (res.ok) {
+          refresh();
           setRetryNotice('Re-running 1 resource — it will appear as new activity.');
         } else {
           const body = await res.text();
@@ -444,6 +417,7 @@ export default function Activity() {
       const more = remaining > 0
         ? ` ${remaining} more still incomplete — click Retry again when these finish.`
         : '';
+      if (dispatched.length > 0) refresh();
       if (dispatched.length === 0 && failed.length === 0) {
         setRetryNotice('Nothing to retry — no incomplete resources in that run.');
       } else if (failed.length > 0) {
@@ -475,10 +449,16 @@ export default function Activity() {
     // partitioned worker-pool slice gets cancelled by one click.
     const targets = jobIds && jobIds.length > 0 ? jobIds : [rowId];
     try {
-      await Promise.all(targets.map(id => cancelJob(id)));
-      setActivities(prev => prev.map(a => a.id === rowId ? { ...a, status: 'Canceled' } : a));
-    } catch (e) {
-      console.error('Failed to cancel job:', e);
+      const results = await Promise.allSettled(targets.map(id => cancelJob(id)));
+      if (results.some(r => r.status === 'rejected')) {
+        setRetryNotice('Could not confirm cancellation for every job. Check its current status and retry if needed.');
+      } else if (results.some(r => r.status === 'fulfilled' && r.value === 'pending')) {
+        setRetryNotice('Cancellation requested. Activity will update when the job stops.');
+      } else {
+        setRetryNotice(null);
+      }
+      refresh();
+    } finally {
       setCancellingJobs(prev => {
         const next = new Set(prev);
         next.delete(rowId);
@@ -585,6 +565,14 @@ export default function Activity() {
     );
   };
 
+  const changeDate = (setDate: (value: string) => void, value: string) => {
+    setDate(value);
+    // Dates are shared across tabs, so each tab needs its first page again.
+    setTaskPage(1);
+    setAuditPage(1);
+    setRiskPage(1);
+  };
+
   const resetFilters = () => {
     setStartDate('');
     setEndDate('');
@@ -592,6 +580,7 @@ export default function Activity() {
     setTaskStatus('');
     setAuditActorType('');
     setAuditAction('');
+    setRetentionRunId('');
     setRiskLevel('');
     setTaskPage(1);
     setAuditPage(1);
@@ -655,26 +644,32 @@ export default function Activity() {
         <tr><td colSpan={5} className="empty-cell">No audit logs found</td></tr>
       );
     }
-    return audits.map((audit) => (
-      <tr key={audit.id} onClick={() => handleAuditClick(audit)} className="clickable-row">
-        <td>{formatDate(audit.date)}</td>
-        <td className="actor-cell">
-          <span className="actor-type">{audit.actor}</span>
-          {audit.actor_email && <span className="actor-email">{audit.actor_email}</span>}
-        </td>
-        <td><span className="operation-badge">{audit.operation}</span></td>
-        <td className="object-cell">{audit.object}</td>
-        <td className="risk-cell">
-          {audit.risk_signals ? (
-            <span onClick={(e) => { e.stopPropagation(); handleViewRawDetails(audit); }}>
-              {getRiskBadge(audit.risk_level || 'MEDIUM', audit.risk_score || 0)}
-            </span>
-          ) : (
-            <span className="risk-none">—</span>
-          )}
-        </td>
-      </tr>
-    ));
+    return audits.map((audit) => {
+      const label = audit.adminOperation ?? (Object.hasOwn(retentionActions, audit.operation)
+        ? retentionActions[audit.operation] : undefined);
+      return (
+        <tr key={audit.id} onClick={() => handleAuditClick(audit)} className="clickable-row">
+          <td>{formatDate(audit.date)}</td>
+          <td className="actor-cell">
+            <AuditActor event={audit} />
+          </td>
+          <td>
+            <span className="operation-badge">{label ?? audit.operation}</span>
+            {label && <div>{audit.outcome}</div>}
+          </td>
+          <td className="object-cell">{audit.object}</td>
+          <td className="risk-cell">
+            {audit.risk_signals ? (
+              <span onClick={(e) => { e.stopPropagation(); handleViewRawDetails(audit); }}>
+                {getRiskBadge(audit.risk_level || 'MEDIUM', audit.risk_score || 0)}
+              </span>
+            ) : (
+              <span className="risk-none">—</span>
+            )}
+          </td>
+        </tr>
+      );
+    });
   }
 
   function renderRiskRows() {
@@ -694,8 +689,7 @@ export default function Activity() {
           <span className="risk-score-text">{signal.risk_score}/100</span>
         </td>
         <td className="actor-cell">
-          <span className="actor-type">{signal.actor}</span>
-          {signal.actor_email && <span className="actor-email">{signal.actor_email}</span>}
+          <AuditActor event={signal} />
         </td>
         <td><span className="operation-badge">{signal.operation}</span></td>
         <td className="object-cell">{signal.object}</td>
@@ -761,7 +755,7 @@ export default function Activity() {
               value={startDate}
               max={endDate || undefined}
               aria-invalid={dateRangeInvalid || undefined}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => changeDate(setStartDate, e.target.value)}
             />
           </div>
           <div className="date-input-group">
@@ -772,7 +766,7 @@ export default function Activity() {
               value={endDate}
               min={startDate || undefined}
               aria-invalid={dateRangeInvalid || undefined}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => changeDate(setEndDate, e.target.value)}
             />
           </div>
           {dateRangeInvalid && (
@@ -810,12 +804,27 @@ export default function Activity() {
               <option value="USER">User</option>
               <option value="SYSTEM">System</option>
               <option value="WORKER">Worker</option>
+              <option value="APPLICATION">Application</option>
+              <option value="UNKNOWN">Unknown</option>
             </select>
-            <select value={auditAction} onChange={(e) => { setAuditAction(e.target.value); setAuditPage(1); }}>
+            {retentionRunId && <button type="button" title={retentionRunId} onClick={() => {
+              setRetentionRunId('');
+              setAuditPage(1);
+            }}>Clear run {retentionRunId.slice(0, 8)} ×</button>}
+            <select value={auditAction} onChange={(e) => { setAuditAction(e.target.value); setRetentionRunId(''); setAuditPage(1); }}>
               <option value="">All Actions</option>
+              {Object.entries(retentionActions).map(([action, label]) => (
+                <option key={action} value={action}>{label}</option>
+              ))}
+              <option value="ADMIN_CHANGES">Admin changes</option>
               <option value="BACKUP_COMPLETED">Backup Completed</option>
               <option value="BACKUP_FAILED">Backup Failed</option>
-              <option value="RESTORE_COMPLETED">Restore Completed</option>
+              {Object.entries({ ...recoveryActions, ...exportActions }).map(([action, label]) => (
+                <option key={action} value={action}>{label}</option>
+              ))}
+              {Object.entries(downloadActions).map(([action, label]) => (
+                <option key={action} value={action}>{label}</option>
+              ))}
               <option value="SLA_UPDATED">SLA Updated</option>
               <option value="LOGIN_SUCCESS">Login Success</option>
               <option value="LOGIN_FAILED">Login Failed</option>
@@ -833,6 +842,7 @@ export default function Activity() {
               <option value="CRITICAL">Critical</option>
               <option value="HIGH">High</option>
               <option value="MEDIUM">Medium</option>
+              <option value="LOW">Low</option>
             </select>
           </div>
         )}
@@ -845,14 +855,18 @@ export default function Activity() {
           Reset
         </button>
 
-        <button className="download-btn" onClick={handleDownload} disabled={downloading || totalItems === 0}>
+        <button type="button" className="reset-btn" disabled={loading || dateRangeInvalid}
+          onClick={refresh}>Refresh</button>
+
+        {/* The Audit CSV endpoint does not support Risk filters. */}
+        {viewType !== 'risk' && <button className="download-btn" onClick={handleDownload} disabled={loading || downloading || refreshError === 'load' || dateRangeInvalid || totalItems === 0}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 16, height: 16 }}>
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
           {downloading ? 'Downloading...' : 'Download'}
-        </button>
+        </button>}
 
         <div className="view-toggle">
           <button
@@ -881,8 +895,12 @@ export default function Activity() {
         </div>
       </div>
 
+      {refreshError === 'load' && <p role="alert">Could not load activity. Use Refresh to retry.</p>}
+      {refreshError === 'poll' && <p role="status">Refresh failed. Showing previous results while retrying.</p>}
+      {!refreshError && viewType === 'tasks' && taskNotice && <p role="status">{taskNotice}</p>}
+      {downloadError && <p role="alert">{downloadError}</p>}
       {/* Pagination controls */}
-      {totalItems > 0 && renderPagination()}
+      {refreshError !== 'load' && totalItems > 0 && renderPagination()}
     </div>);
   }
 
@@ -1000,7 +1018,7 @@ export default function Activity() {
     <div className="activity-page">
       {renderActivityHeader()}
 
-      {renderActivityTables()}
+      {refreshError !== 'load' && renderActivityTables()}
 
       {/* ==================== AUDIT DETAIL MODAL ==================== */}
       {showModal && selectedAudit && (
@@ -1020,10 +1038,21 @@ export default function Activity() {
               <div className="compact-row">
                 <span className="compact-label">Actor:</span>
                 <span className="compact-value">
-                  {selectedAudit.actor}
-                  {selectedAudit.actor_email && ` ${selectedAudit.actor_email}`}
+                  <AuditActor event={selectedAudit} detailed />
                 </span>
               </div>
+              <RetentionAudit event={selectedAudit} onRun={id => {
+                setRetentionRunId(id);
+                setAuditAction('RETENTION');
+                setAuditActorType('');
+                setStartDate('');
+                setEndDate('');
+                setAuditPage(1);
+                closeModal();
+              }} />
+              <AdminAudit event={selectedAudit} />
+              <RecoveryAudit event={selectedAudit} />
+              <DownloadAudit event={selectedAudit} />
               {selectedAudit.details && (() => {
                 try {
                   const parsed = typeof selectedAudit.details === 'string' ? JSON.parse(selectedAudit.details) : selectedAudit.details;

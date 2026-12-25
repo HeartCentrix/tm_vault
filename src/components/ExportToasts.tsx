@@ -36,21 +36,34 @@ export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
       <div className="export-toast__body">
         <div className="export-toast__title">{job.label}</div>
         <div className="export-toast__sub">
-          {running && (job.waiting
+          {running && job.cancelling && 'Cancelling export…'}
+          {running && job.cancelError}
+          {running && !job.cancelling && !job.cancelError && job.downloading && 'Checking download…'}
+          {running && !job.cancelling && !job.cancelError && !job.downloading && (job.waiting
             ? `Waiting for a free download slot… ${fmtElapsed(now - job.startedAt)} — starts automatically`
             : `Preparing export… ${fmtElapsed(now - job.startedAt)} — runs in the background`)}
           {/* Handed to the browser's downloader (streams to disk), not held by the tab. */}
           {job.status === 'ready' && (note ? `${DOWNLOADING} · ${note}` : DOWNLOADING)}
           {job.status === 'failed' && (job.error || 'Export failed')}
         </div>
+        {job.status === 'failed' && job.retryable && (
+          <button className="export-toast__retry" onClick={() => void exportJobs.retryDownload(job.id)}>
+            Retry download
+          </button>
+        )}
       </div>
+      {job.cancelError && (
+        <button className="export-toast__close" aria-label="Dismiss cancellation warning"
+          onClick={() => exportJobs.dismissCancelError(job.id)}>×</button>
+      )}
       <button
         className="export-toast__close"
-        aria-label={running ? 'Cancel export' : 'Dismiss'}
-        data-tip={running ? 'Cancel export — stops the job' : 'Dismiss'}
+        disabled={running && job.cancelling}
+        aria-label={job.cancelError ? 'Retry cancellation' : running ? 'Cancel export' : 'Dismiss'}
+        data-tip={job.cancelError ? 'Retry cancellation' : running ? 'Cancel export' : 'Dismiss'}
         onClick={() => exportJobs.cancel(job.id)}
       >
-        ×
+        {job.cancelError ? '↻' : '×'}
       </button>
     </div>
   );
@@ -66,7 +79,6 @@ export function ToastCard({ job, now }: { job: ExportJob; now: number }) {
 export function ExportToasts() {
   const jobs = useSyncExternalStore(exportJobs.subscribe, exportJobs.getSnapshot);
   const [now, setNow] = useState(() => Date.now());
-  const [expanded, setExpanded] = useState(false);
 
   // Tick every second while anything runs so the elapsed timer moves.
   useEffect(() => {
@@ -74,11 +86,6 @@ export function ExportToasts() {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [jobs]);
-
-  // Collapse automatically once everything is down to a single (or no) job.
-  useEffect(() => {
-    if (jobs.length <= 1 && expanded) setExpanded(false);
-  }, [jobs.length, expanded]);
 
   if (jobs.length === 0) return null;
 
@@ -90,10 +97,17 @@ export function ExportToasts() {
     );
   }
 
+  return <JobGroup jobs={jobs} now={now} />;
+}
+
+function JobGroup({ jobs, now }: { jobs: ReturnType<typeof exportJobs.getSnapshot>; now: number }) {
+  const [expanded, setExpanded] = useState(false);
   const running = jobs.filter((j) => j.status === 'running').length;
   const done = jobs.filter((j) => j.status === 'ready').length;
   const failed = jobs.filter((j) => j.status === 'failed').length;
+  const cancelErrors = jobs.filter(j => j.cancelError).length;
   const meta = [
+    cancelErrors ? `${cancelErrors} cancellations need attention` : '',
     running ? `${running} running` : '',
     done ? `${done} done` : '',
     failed ? `${failed} failed` : '',

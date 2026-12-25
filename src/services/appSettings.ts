@@ -1,3 +1,4 @@
+import { apiError } from './apiError';
 import { API } from '../config/api';
 
 export interface AppSettings {
@@ -14,7 +15,7 @@ const JSON_HEADERS: Record<string, string> = { 'Content-Type': 'application/json
 export async function getAppSettings(): Promise<AppSettings> {
   const response = await fetch(API.SETTINGS.APP, { credentials: 'include' });
   if (!response.ok) {
-    throw new Error(`Failed to fetch app settings: ${response.statusText}`);
+    throw await apiError(response, 'Failed to fetch app settings');
   }
   return response.json();
 }
@@ -27,8 +28,7 @@ export async function updateAppSettings(body: Partial<AppSettings>): Promise<App
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Failed to save app settings: ${text}`);
+    throw await apiError(response, 'Failed to save app settings');
   }
   return response.json();
 }

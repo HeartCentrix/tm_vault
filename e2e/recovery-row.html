@@ -1,0 +1,57 @@
+<!doctype html>
+<div id="root"></div>
+<script type="module">
+  import { createElement, StrictMode, useState } from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { ChatItemRow, EmailPreview } from '/src/pages/Recovery.tsx'
+
+  import { DownloadModal } from '/src/components/DownloadModal.tsx'
+  import { RestoreModal } from '/src/components/RestoreModal.tsx'
+  import BackupSizeSummary from '/src/components/BackupSizeSummary.tsx'
+
+  const root = createRoot(document.getElementById('root'))
+  window.renderSummary = resourceId => root.render(createElement(BackupSizeSummary, { resourceId }))
+  window.renderRow = (snapshotId, raw, email) => {
+    root.render(createElement(email ? EmailPreview : ChatItemRow, {
+      item: { id: 'same-message', snapshotId, metadata: { raw } },
+      selected: true, checked: false,
+      onSelect: () => document.body.dataset.selected = snapshotId,
+      onCheck: event => event.stopPropagation(),
+    }))
+  }
+
+  function Thread({ count }) {
+    const [selected, select] = useState(null)
+    return Array.from({ length: count }, (_, i) => {
+      const id = 'msg-' + i
+      const raw = { attachments: [{ name: id + '.pdf', contentType: 'application/pdf' }] }
+      return createElement(ChatItemRow, {
+        key: id, item: { id, snapshotId: 'thread', metadata: { raw } },
+        selected: selected === id, checked: false,
+        onSelect: () => select(id),
+        onCheck: event => event.stopPropagation(),
+      })
+    })
+  }
+  window.renderThread = count => root.render(createElement(Thread, { count }))
+  // Re-render the same mounted tree. Keys or root replacement here would
+  // hide hook-order regressions when an early return becomes a full form.
+  const selection = { itemIds: ['message'], snapshotIds: ['point'], onClose: () => {} }
+  window.renderModes = mode => root.render(createElement(StrictMode, null,
+    createElement('div', { 'data-mode': mode },
+      createElement(DownloadModal, {
+        ...selection, isOpen: mode.startsWith('download'), selectedCount: 1,
+        contentType: mode === 'download-file' ? 'onedrive' : 'mail',
+      }),
+      createElement(RestoreModal, {
+        ...selection, isOpen: mode.startsWith('restore'), itemType: 'EMAIL',
+        chatRestoreUnsupported: mode === 'restore-chat',
+      }),
+      createElement(BackupSizeSummary, {
+        summary: mode === 'closed' ? null : {
+          totalBytes: 2048, dailySeries: [], deltas: { week: 0, month: 0, year: 0 },
+        },
+      }),
+    ),
+  ))
+</script>

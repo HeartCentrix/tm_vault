@@ -1,7 +1,12 @@
+import { useRequest } from '../hooks/useRequest';
+import { groupVmItems } from '../utils/vmItems';
+import type { SnapshotItemDetail } from '../services/snapshot';
+import type { VmConfig, VolumeFile, NicRef, Extension, IpConfiguration } from '../services/azureTypes';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { SnapshotService } from '../services/snapshot';
 import { parseAsUtc, fmtLocal } from '../utils/datetime';
+import { auditVmDownload } from '../services/azureDownload';
 import { API } from '../config/api';
 import type { SnapshotItem as SnapshotVersion } from '../services/snapshot';
 import './AzureVmView.css';
@@ -13,6 +18,18 @@ export interface AzureVmViewHandle {
   download: () => Promise<void>;
   canDownload: () => boolean;
 }
+
+// If ARM is unavailable, keep the existing metadata fallback and
+// distinguish it from a successful live download in Activity.
+const downloadJson = (id: string, metadata: unknown, filename: string) =>
+  auditVmDownload(id, async () => {
+    const res = await fetch(`${API.BASE_URL}/snapshot-items/${id}/azure-vm-detail`);
+    if (!res.ok && !metadata) throw new Error('VM details are unavailable.');
+    const payload = res.ok ? await res.json() : metadata;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    _triggerBlobDownload(blob, filename, null);
+    return res.ok ? 'SUCCESS' : 'PARTIAL';
+  });
 
 /** Kick off a browser download from a Blob response, using the
  *  Content-Disposition filename the server sent. */
@@ -27,9 +44,10 @@ function _triggerBlobDownload(blob: Blob, fallbackName: string, cd: string | nul
   a.href = url;
   a.download = filename;
   document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  try { a.click(); } finally {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 }
 
 // ── Module-level cache for snapshot-item listings ──────────────────
@@ -39,10 +57,17 @@ function _triggerBlobDownload(blob: Blob, fallbackName: string, cd: string | nul
 // re-hitting the snapshot-service. Keyed on snapshot id so switching
 // between multiple VMs still works. 10-min soft TTL as a backstop
 // against a long-running tab that drifts off a new backup landing.
-const _ITEMS_TTL_MS = 10 * 60 * 1000;
-const _itemsCache: Map<string, { items: any[]; expiresAt: number; inflight?: Promise<any[]> }> = new Map();
+const emptyItems: SnapshotItemDetail[] = [];
+const emptyFiles: VolumeFile[] = [];
 
-function _cachedListItems(snapshotId: string): Promise<any[]> {
+function warmEntry<T extends { expiresAt: number }>(entry: T | undefined): T | undefined {
+  return entry && entry.expiresAt > Date.now() ? entry : undefined;
+}
+
+const _ITEMS_TTL_MS = 10 * 60 * 1000;
+const _itemsCache: Map<string, { items: SnapshotItemDetail[]; expiresAt: number; inflight?: Promise<SnapshotItemDetail[]> }> = new Map();
+
+function _cachedListItems(snapshotId: string): Promise<SnapshotItemDetail[]> {
   const now = Date.now();
   const hit = _itemsCache.get(snapshotId);
   if (hit && hit.expiresAt > now) return Promise.resolve(hit.items);
@@ -68,7 +93,7 @@ function _cachedListItems(snapshotId: string): Promise<any[]> {
  *  Returns null on any failure so callers can render a muted state
  *  without throwing. Cached for the lifetime of the component via
  *  useLiveDetail below. */
-async function fetchLiveDetail(itemId: string): Promise<any | null> {
+async function fetchLiveDetail(itemId: string): Promise<VmConfig | null> {
   try {
     const res = await fetch(`${API.BASE_URL}/snapshot-items/${itemId}/azure-vm-detail`);
     if (!res.ok) return null;
@@ -79,14 +104,8 @@ async function fetchLiveDetail(itemId: string): Promise<any | null> {
 }
 
 function useLiveDetail(itemId: string | null | undefined) {
-  const [data, setData] = useState<any | null>(null);
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (!itemId) { setData(null); return; }
-    setLoading(true);
-    fetchLiveDetail(itemId).then(setData).finally(() => setLoading(false));
-  }, [itemId]);
-  return { data, loading };
+  const request = useMemo(() => itemId ? () => fetchLiveDetail(itemId) : null, [itemId]);
+  return useRequest(request);
 }
 
 // ── Module-level cache for volume file listings ────────────────────
@@ -95,7 +114,7 @@ function useLiveDetail(itemId: string | null | undefined) {
 // full gateway hop; folding that into the browser saves the round
 // trip entirely when the user backs out of a folder. Inflight dedup
 // guarantees simultaneous requests share a single fetch.
-type VolEntry = { items: any[]; error: string; expiresAt: number; inflight?: Promise<VolEntry> };
+type VolEntry = { items: VolumeFile[]; error: string; expiresAt: number; inflight?: Promise<VolEntry> };
 const _VOL_TTL_MS = 5 * 60 * 1000;
 const _volCache: Map<string, VolEntry> = new Map();
 const _volKey = (id: string, path: string) => `${id}::${path}`;
@@ -121,7 +140,7 @@ async function _cachedVolumeFiles(itemId: string, path: string): Promise<VolEntr
       };
       _volCache.set(key, entry);
       return entry;
-    } catch (e: any) {
+    } catch (e: unknown) {
       _volCache.delete(key);
       throw e;
     }
@@ -209,7 +228,7 @@ const VmFileIcon = (
  *    3. Legacy row       — no volume_kind; infer from os_type / disk_type
  *  Returns a `{ name, fs }` tuple so the left rail shows e.g.
  *  "Windows (C:) / NTFS" instead of the raw disk SnapshotItem name. */
-function volumeDisplayName(v: any): { name: string; fs: string } {
+function volumeDisplayName(v: SnapshotItemDetail): { name: string; fs: string } {
   const m = v?.metadata || {};
   const kind = (m.volume_kind || '').toLowerCase();
   const osType = (m.os_type || '').toLowerCase();
@@ -229,7 +248,7 @@ function volumeDisplayName(v: any): { name: string; fs: string } {
   return { name: 'Raw block device', fs: '' };
 }
 
-function boolLabel(v: any): string {
+function boolLabel(v: unknown): string {
   if (v === true || v === 'Enabled' || v === 'enabled') return 'Enabled';
   if (v === false || v === 'Disabled' || v === 'disabled') return 'Disabled';
   return '';
@@ -242,7 +261,7 @@ function fmtGb(sizeBytes?: number, sizeGb?: number): string {
 }
 
 /** ——— Virtual machine (single-pane) ——— */
-function VirtualMachinePane({ item, cfg }: { item: any; cfg: any }) {
+function VirtualMachinePane({ item, cfg }: { item: SnapshotItemDetail; cfg: VmConfig }) {
   // Live ARM detail takes precedence over the snapshot's captured
   // metadata — the Portal fields (security type, hibernation, image
   // reference, etc.) reflect Azure's current state rather than what
@@ -260,10 +279,10 @@ function VirtualMachinePane({ item, cfg }: { item: any; cfg: any }) {
   const hw = p.hardwareProfile || {};
   const osProfile = p.osProfile || {};
   const netProfile = p.networkProfile || {};
-  const nicRefs: any[] = netProfile.networkInterfaces || [];
+  const nicRefs: NicRef[] = netProfile.networkInterfaces || [];
   const primaryNicName = (nicRefs[0]?.id || '').split('/').pop() || '';
   const dataDiskCount = (storageProfile.dataDisks || []).length;
-  const extensions: any[] = Array.isArray(p.resources) ? p.resources : [];
+  const extensions: Extension[] = Array.isArray(p.resources) ? p.resources : [];
 
   const subId = (live?.id || '').split('/')[2] || cfg.subscription_id || '';
   const rg = (live?.id || '').split('/')[4] || cfg.resource_group || '';
@@ -304,8 +323,8 @@ function VirtualMachinePane({ item, cfg }: { item: any; cfg: any }) {
             </Section>
 
             <Section title="Extensions + applications">
-              <Field label="Extensions" value={extensions.length ? extensions.map((e: any) => e.name).join(', ') : ''} />
-              <Field label="Applications" value={(p.applicationProfile?.galleryApplications || []).map((a: any) => a.packageReferenceId?.split('/').pop()).filter(Boolean).join(', ')} />
+              <Field label="Extensions" value={extensions.length ? extensions.map((e) => e.name).join(', ') : ''} />
+              <Field label="Applications" value={(p.applicationProfile?.galleryApplications || []).map((a) => a.packageReferenceId?.split('/').pop()).filter(Boolean).join(', ')} />
             </Section>
           </div>
 
@@ -336,11 +355,11 @@ function VirtualMachinePane({ item, cfg }: { item: any; cfg: any }) {
 function TwoPane({
   items, selectedItems, onToggleItem, renderRow, renderDetail, leftHeader, showCheckbox = true,
 }: {
-  items: any[];
+  items: SnapshotItemDetail[];
   selectedItems: Set<string>;
   onToggleItem: (id: string) => void;
-  renderRow: (item: any) => React.ReactNode;
-  renderDetail: (item: any) => React.ReactNode;
+  renderRow: (item: SnapshotItemDetail) => React.ReactNode;
+  renderDetail: (item: SnapshotItemDetail) => React.ReactNode;
   leftHeader?: React.ReactNode;
   /** When false, the left rail renders as a plain selector list —
    *  no per-row checkbox. Volumes uses this because the actual
@@ -348,9 +367,8 @@ function TwoPane({
    *  the volume itself. */
   showCheckbox?: boolean;
 }) {
-  const [activeId, setActiveId] = useState<string | null>(items[0]?.id || null);
-  useEffect(() => { if (items.length && !items.find(i => i.id === activeId)) setActiveId(items[0]?.id || null); }, [items, activeId]);
-  const active = items.find(i => i.id === activeId) || null;
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const active = items.find(i => i.id === activeId) ?? items[0];
 
   return (
     <div className="vm-two-pane">
@@ -362,7 +380,7 @@ function TwoPane({
           items.map(it => (
             <div
               key={it.id}
-              className={`vm-left-row ${it.id === activeId ? 'active' : ''}`}
+              className={`vm-left-row ${it.id === active?.id ? 'active' : ''}`}
               onClick={() => setActiveId(it.id)}
             >
               {showCheckbox && (
@@ -386,7 +404,7 @@ function TwoPane({
 }
 
 /** ——— Disks tab detail ——— */
-function DiskDetail({ item, cfg }: { item: any; cfg: any }) {
+function DiskDetail({ item, cfg }: { item: SnapshotItemDetail; cfg: VmConfig }) {
   const { data: live, loading } = useLiveDetail(item?.id);
   if (loading && !live) return <div className="vm-pane"><div className="vm-card">Loading disk…</div></div>;
   const p = live?.properties || {};
@@ -407,7 +425,7 @@ function DiskDetail({ item, cfg }: { item: any; cfg: any }) {
           <Field label="Last ownership update time" value={p.lastOwnershipUpdateTime ? fmtLocal(p.lastOwnershipUpdateTime) : ''} />
           <Field label="Location" value={live?.location || ''} />
           <Field label="Time created" value={p.timeCreated ? fmtLocal(p.timeCreated) : ''} />
-          <Field label="Tags" value={Object.keys(live?.tags || {}).length ? Object.entries(live.tags).map(([k, v]) => `${k}=${v}`).join(', ') : ''} />
+          <Field label="Tags" value={live?.tags ? Object.entries(live.tags).map(([k, v]) => `${k}=${v}`).join(', ') : ''} />
         </Section>
         <div className="vm-card-2col">
           <div className="vm-card-col">
@@ -445,13 +463,13 @@ function DiskDetail({ item, cfg }: { item: any; cfg: any }) {
 }
 
 /** ——— NIC tab detail ——— */
-function NicDetail({ item, cfg }: { item: any; cfg: any }) {
+function NicDetail({ item, cfg }: { item: SnapshotItemDetail; cfg: VmConfig }) {
   const { data: live, loading } = useLiveDetail(item?.id);
   if (loading && !live) return <div className="vm-pane"><div className="vm-card">Loading NIC…</div></div>;
   const p = live?.properties || {};
   const subId = (live?.id || '').split('/')[2] || cfg.subscription_id || '';
   const rg = (live?.id || '').split('/')[4] || cfg.resource_group || '';
-  const ips: any[] = p.ipConfigurations || [];
+  const ips: IpConfiguration[] = p.ipConfigurations || [];
   const primary = ips.find(i => i.properties?.primary) || ips[0] || {};
   const pp = primary.properties || {};
   const subnetSeg = (pp.subnet?.id || '').split('/');
@@ -468,7 +486,7 @@ function NicDetail({ item, cfg }: { item: any; cfg: any }) {
           <Field label="Resource group" value={rg} />
           <Field label="Location" value={live?.location || ''} />
           <Field label="Virtual network/subnet" value={vnetSubnet} />
-          <Field label="Tags" value={Object.keys(live?.tags || {}).length ? Object.entries(live.tags).map(([k, v]) => `${k}=${v}`).join(', ') : ''} />
+          <Field label="Tags" value={live?.tags ? Object.entries(live.tags).map(([k, v]) => `${k}=${v}`).join(', ') : ''} />
         </Section>
         <div className="vm-card-2col">
           <div className="vm-card-col">
@@ -504,7 +522,7 @@ function NicDetail({ item, cfg }: { item: any; cfg: any }) {
 }
 
 /** ——— Public IP tab detail ——— */
-function PublicIpDetail({ item, cfg }: { item: any; cfg: any }) {
+function PublicIpDetail({ item, cfg }: { item: SnapshotItemDetail; cfg: VmConfig }) {
   const { data: live, loading } = useLiveDetail(item?.id);
   if (loading && !live) return <div className="vm-pane"><div className="vm-card">Loading public IP…</div></div>;
   const p = live?.properties || {};
@@ -521,7 +539,7 @@ function PublicIpDetail({ item, cfg }: { item: any; cfg: any }) {
           <Field label="Subscription ID" value={subId} />
           <Field label="Resource group" value={rg} />
           <Field label="Location" value={live?.location || ''} />
-          <Field label="Tags" value={Object.keys(live?.tags || {}).length ? Object.entries(live.tags).map(([k, v]) => `${k}=${v}`).join(', ') : ''} />
+          <Field label="Tags" value={live?.tags ? Object.entries(live.tags).map(([k, v]) => `${k}=${v}`).join(', ') : ''} />
           <Field label="SKU" value={sku.name || ''} />
           <Field label="Tier" value={sku.tier || ''} />
           <Field label="IP address" value={p.ipAddress || ''} />
@@ -571,7 +589,7 @@ interface VolumeSelectionState {
 function VolumeDetail({
   item, selectionRef, onSelectionCountChange,
 }: {
-  item: any;
+  item: SnapshotItemDetail;
   selectionRef: React.MutableRefObject<VolumeSelectionState | null>;
   /** Reactive counterpart to selectionRef — fires on every change so
    *  the parent can re-render components (like the toolbar Download
@@ -593,28 +611,28 @@ function VolumeDetail({
   const inferredMount = os === 'windows' ? 'C:\\' : os === 'linux' ? '/' : '';
   const fsType = (meta.file_system || inferredFsType || '').toUpperCase();
   const defaultPath = meta.mount_point || inferredMount || (fsType === 'NTFS' ? 'C:\\' : '/');
-  const [path, setPath] = useState<string>(defaultPath);
-  const [entries, setEntries] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>('');
+  const [path, changePath] = useState(defaultPath);
   const [q, setQ] = useState('');
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const isWindows = fsType === 'NTFS';
+  const setPath = (next: string) => {
+    if (next !== path) {
+      changePath(next);
+      setChecked(new Set());
+    }
+  };
 
-  // Reset state when the user picks a different volume so we don't
-  // flash the previous volume's files while the new fetch is pending.
-  useEffect(() => {
-    setPath(defaultPath);
-    setEntries([]);
-    setError('');
-    setQ('');
-    setChecked(new Set());
-  }, [item?.id, defaultPath]);
-
-  // Clear selection when the user navigates to a different folder —
-  // the names only mean anything inside the folder that's currently
-  // displayed, so carrying them across folder boundaries is wrong.
-  useEffect(() => { setChecked(new Set()); }, [path]);
+  const volumeId = isRaw ? null : item.id;
+  const folder = useMemo(() => {
+    if (!volumeId) return null;
+    const cached = warmEntry(_volCache.get(_volKey(volumeId, path)));
+    return { cached, request: cached ? null : () => _cachedVolumeFiles(volumeId, path) };
+  }, [volumeId, path]);
+  const listing = useRequest(folder?.request ?? null);
+  const entry = folder?.cached ?? listing.data;
+  const entries = entry?.items ?? emptyFiles;
+  const error = listing.error || entry?.error;
+  const loading = listing.loading;
 
   // Keep the parent's ref in sync so its download() can build the
   // right payload without re-deriving any of this state, and emit
@@ -638,30 +656,10 @@ function VolumeDetail({
     onSelectionCountChange?.(sel.length);
   }, [item?.id, path, isRaw, isWindows, checked, entries, selectionRef, onSelectionCountChange]);
 
-  useEffect(() => {
-    if (isRaw || !item?.id) return;
-    let cancelled = false;
-    // Warm-cache path: render the cached folder instantly, no spinner.
-    const hit = _volCache.get(_volKey(item.id, path));
-    const warm = hit && hit.expiresAt > Date.now() ? hit : null;
-    if (warm) {
-      setEntries(warm.items);
-      setError(warm.error);
-      setLoading(false);
-    } else {
-      setLoading(true);
-      setError('');
-    }
-    _cachedVolumeFiles(item.id, path)
-      .then(entry => {
-        if (cancelled) return;
-        setEntries(entry.items);
-        setError(entry.error);
-      })
-      .catch(e => { if (!cancelled) { setError(String(e?.message || e)); setEntries([]); } })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [item?.id, path, isRaw]);
+  useEffect(() => () => {
+    selectionRef.current = null;
+    onSelectionCountChange?.(0);
+  }, [selectionRef, onSelectionCountChange]);
 
   const sep = isWindows ? '\\' : '/';
   const openFolder = (name: string) => {
@@ -786,9 +784,6 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
   // below reads from it so the parent's toolbar Download button
   // works without lifting this state all the way up the tree.
   const volumeSelectionRef = useRef<VolumeSelectionState | null>(null);
-  // Stash the active VM config item so download() can snapshot it
-  // as JSON without re-running the items query.
-  const configItemRef = useRef<any>(null);
   // Count of files / folders ticked in the right-pane file browser.
   // Stored in state (not just a ref) so the parent gets re-rendered
   // when it changes — drives the toolbar Download button enablement.
@@ -805,45 +800,29 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
     return completed[0] || null;
   }, [snapshots, resourceId, overrideSnapshotId]);
 
-  const [items, setItems] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const snapshotId = latestSnapshot?.id;
+  const snapshot = useMemo(() => {
+    if (!snapshotId) return null;
+    const cached = warmEntry(_itemsCache.get(snapshotId));
+    return { cached, request: cached ? null : () => _cachedListItems(snapshotId) };
+  }, [snapshotId]);
+  const { data, loading } = useRequest(snapshot?.request ?? null);
+  const items = snapshot?.cached?.items ?? data ?? emptyItems;
 
-  useEffect(() => {
-    if (!latestSnapshot) { setItems([]); return; }
-    let cancelled = false;
-    // Only show the spinner for a real network fetch; a warm cache
-    // entry resolves synchronously and we'd just flash a spinner.
-    const hit = _itemsCache.get(latestSnapshot.id);
-    const cached = hit && hit.expiresAt > Date.now() ? hit.items : null;
-    if (cached) {
-      setItems(cached);
-    } else {
-      setLoading(true);
-    }
-    _cachedListItems(latestSnapshot.id)
-      .then(list => { if (!cancelled) setItems(list); })
-      .catch(() => { if (!cancelled) setItems([]); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [latestSnapshot?.id]);
-
-  const byType = (suffix: string) => items.filter(i => (i.itemType || '').toUpperCase() === `AZURE_VM_${suffix}`);
-
-  const configItem = useMemo(() => byType('CONFIG')[0] || null, [items]);
+  const { configItem, disks, volumes, nics, pips } = useMemo(() => groupVmItems(items), [items]);
   const cfg = configItem?.metadata || {};
-
-  const disks = useMemo(() => byType('DISK'), [items]);
-  const volumes = useMemo(() => byType('VOLUME'), [items]);
-  const nics = useMemo(() => byType('NIC'), [items]);
-  const pips = useMemo(() => byType('PUBLIC_IP'), [items]);
-
-  const activeList = activeTab === 'disks' ? disks : activeTab === 'volumes' ? volumes
-    : activeTab === 'network_interfaces' ? nics : activeTab === 'public_ips' ? pips : [];
+  const activeList = useMemo(() => {
+    switch (activeTab) {
+      case 'disks': return disks;
+      case 'volumes': return volumes;
+      case 'network_interfaces': return nics;
+      case 'public_ips': return pips;
+      default: return [];
+    }
+  }, [activeTab, disks, volumes, nics, pips]);
 
   const allChecked = activeList.length > 0 && activeList.every(i => selectedItems.has(i.id));
   const toggleAll = () => onSelectAll(activeList.map(i => i.id), !allChecked);
-
-  useEffect(() => { configItemRef.current = configItem; }, [configItem]);
 
   // Tell the parent how many "items" are logically selected on the
   // current tab so it can enable the toolbar Download button. On the
@@ -878,10 +857,7 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
         // Pull the live ARM snapshot so the JSON matches what the
         // Virtual machine tab is rendering (same endpoint the pane
         // uses for its fields).
-        const res = await fetch(`${API.BASE_URL}/snapshot-items/${configItem.id}/azure-vm-detail`);
-        const payload = res.ok ? await res.json() : (configItem.metadata || {});
-        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-        _triggerBlobDownload(blob, `${configItem.name || 'vm'}-config.json`, null);
+        await downloadJson(configItem.id, configItem.metadata, `${configItem.name || 'vm'}-config.json`);
         return;
       }
       if (activeTab === 'volumes') {
@@ -916,10 +892,7 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
       const checkedIds = activeList.filter(i => selectedItems.has(i.id));
       const first = checkedIds[0] || activeList[0];
       if (!first) return;
-      const res = await fetch(`${API.BASE_URL}/snapshot-items/${first.id}/azure-vm-detail`);
-      const payload = res.ok ? await res.json() : (first.metadata || {});
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      _triggerBlobDownload(blob, `${first.name || activeTab}.json`, null);
+      await downloadJson(first.id, first.metadata, `${first.name || activeTab}.json`);
     },
   }), [activeTab, configItem, activeList, selectedItems]);
 
@@ -977,6 +950,7 @@ const AzureVmView = forwardRef<AzureVmViewHandle, Props>(function AzureVmView({
           }}
           renderDetail={v => (
             <VolumeDetail
+              key={v.id}
               item={v}
               selectionRef={volumeSelectionRef}
               onSelectionCountChange={setVolSelectionCount}

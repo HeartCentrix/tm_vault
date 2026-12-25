@@ -1,6 +1,4 @@
-// One-off regression test (no unit-test runner in this repo — run via:
-//   node --experimental-transform-types scripts/test-multitype-resource-paging.mjs
-// ):
+// Run with npm run test:regressions
 // getResources()'s multi-type branch (Protection's "All resources" tab and
 // the Groups & Teams / Entra / Power tabs) fetched EACH type with a
 // hardcoded page=1&size=500, concatenated, then sliced client-side — while

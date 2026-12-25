@@ -1,3 +1,6 @@
+import type { ContentPage, ResourcePage, SnapshotItemDetail } from './apiModels';
+import { apiError } from './apiError';
+import type { Attendee, Recurrence, GraphRecord, ResourceData, Subsite, TableRow } from './snapshotTypes';
 /**
  * Snapshot Service - List and browse backup snapshots
  */
@@ -56,36 +59,11 @@ export interface StorageSummary {
   }>;
 }
 
-export interface SnapshotItemDetail {
-  id: string;
-  snapshotId: string;
-  externalId: string;
-  itemType: string;
-  name: string;
-  folderPath?: string;
-  chatId?: string;
-  contentSize: number;
-  metadata: Record<string, any>;
-  isDeleted: boolean;
-  createdAt: string;
-  blobPath?: string;
-}
+export type { SnapshotItemDetail } from './apiModels';
 
-export interface SnapshotListResponse {
-  content: SnapshotItem[];
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
-}
+export type SnapshotListResponse = ContentPage<SnapshotItem>;
 
-export interface SnapshotItemListResponse {
-  content: SnapshotItemDetail[];
-  totalPages: number;
-  totalElements: number;
-  size: number;
-  number: number;
-}
+export type SnapshotItemListResponse = ContentPage<SnapshotItemDetail>;
 
 export interface CalendarEvent {
   id: string;
@@ -101,11 +79,11 @@ export interface CalendarEvent {
   location: string;
   organizer: string | null;
   organizerEmail: string;
-  attendees: any[];
+  attendees: Attendee[];
   body: string;
   bodyContentType: string;
   isOnlineMeeting: boolean;
-  recurrence: any;
+  recurrence: Recurrence;
   recurrenceType: string | null;
   graphType: string;
   showAs: string;
@@ -115,19 +93,14 @@ export interface CalendarEvent {
   eventType: string;
   folderPath: string;
   date: string;
-  metadata: { raw: any };
+  metadata: { raw: GraphRecord };
 }
 
-export interface CalendarEventListResponse {
-  content: CalendarEvent[];
-  totalElements: number;
-  totalPages: number;
-  size: number;
-  number: number;
-}
+export type CalendarEventListResponse = ContentPage<CalendarEvent>;
 
 /** A resource that has at least one completed backup */
 export interface ResourceWithBackups {
+  azure_region?: string;
   id: string;
   tenant_id: string;
   kind: string;
@@ -135,19 +108,14 @@ export interface ResourceWithBackups {
   external_id: string;
   name: string;
   email?: string;
-  data: Record<string, any>;
+  data: ResourceData;
   storage_bytes: number;
   last_backup_at?: string;
   last_backup_status?: string;
 }
 
-export interface ResourceWithBackupsListResponse {
-  /** Rows in this page — not a tenant-wide total. */
-  item_number: number;
-  page_number: number;
-  next_page_token: string | null;
-  items: ResourceWithBackups[];
-}
+/** item_number counts rows on this page only. */
+export type ResourceWithBackupsListResponse = ResourcePage<ResourceWithBackups>;
 
 /** Folder path with item count */
 export interface SnapshotFolder {
@@ -306,7 +274,7 @@ export const SnapshotService = {
   async getStorageSummary(resourceId: string): Promise<StorageSummary> {
     const url = API.SNAPSHOTS.STORAGE_SUMMARY(resourceId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch storage summary');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch storage summary');
     return res.json();
   },
 
@@ -320,14 +288,14 @@ export const SnapshotService = {
     const res = await fetch(`${url}?page=${page}&size=${size}${suffix}`, {
       headers: getAuthHeaders(),
     });
-    if (!res.ok) throw new Error('Failed to fetch snapshots');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshots');
     return res.json();
   },
 
   async getChatGroups(snapshotId: string): Promise<Array<{ chatId: string; displayName: string; count: number; lastMessageAt: string | null }>> {
     const url = API.SNAPSHOTS.CHAT_GROUPS(snapshotId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch chat groups');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch chat groups');
     return res.json();
   },
 
@@ -338,12 +306,12 @@ export const SnapshotService = {
   async listContactFolders(snapshotId: string): Promise<string[]> {
     const url = API.SNAPSHOTS.CONTACT_FOLDERS(snapshotId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch contact folders');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch contact folders');
     const data = await res.json();
     return Array.isArray(data?.folders) ? data.folders : [];
   },
 
-  async getItemAttachments(snapshotId: string, itemId: string): Promise<Array<{
+  async getItemAttachments(snapshotId: string, itemId: string, signal?: AbortSignal): Promise<Array<{
     id: string;
     name: string;
     size: number;
@@ -359,16 +327,18 @@ export const SnapshotService = {
     sourceUrl: string | null;
   }>> {
     const url = API.SNAPSHOTS.ITEM_ATTACHMENTS(snapshotId, itemId);
-    const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error(`Failed to fetch attachments: ${res.statusText}`);
+    const res = await fetch(url, { headers: getAuthHeaders(), signal });
+    if (!res.ok) throw await apiError(res, 'Failed to fetch attachments');
     return res.json();
   },
 
-  /** Return EVERY item in a snapshot as a uniform file-row shape. Used by
-   *  the Recovery page for resource kinds outside the five fixed tabs
-   *  (Power BI workspaces today; SharePoint sites, Azure workloads, etc.
-   *  can share the same render path). No item_type filter — whatever was
-   *  backed up shows up. */
+  async listPointItems(snapshotId: string, page: number, size: number, signal?: AbortSignal): Promise<SnapshotItemListResponse> {
+    const url = `${API.SNAPSHOTS.DETAIL(snapshotId)}/items?page=${page}&size=${size}`;
+    const res = await fetch(url, { headers: getAuthHeaders(), signal });
+    if (!res.ok) throw await apiError(res, 'Could not load snapshot items');
+    return res.json();
+  },
+
   async listSnapshotFiles(
     snapshotId: string, page = 1, size = 200, search?: string,
     opts: { folder?: string; recursive?: boolean; itemType?: string } = {},
@@ -380,10 +350,10 @@ export const SnapshotService = {
     if (opts.folder !== undefined) url += `&folder=${encodeURIComponent(opts.folder)}${opts.recursive ? '&recursive=true' : ''}`;
     if (opts.itemType) url += `&item_type=${encodeURIComponent(opts.itemType)}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch snapshot files');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshot files');
     const data = await res.json();
     if (data.content) {
-      data.content = data.content.map((item: any) => ({
+      data.content = data.content.map((item: SnapshotItemDetail) => ({
         ...item,
         metadata: item.metadata && Object.keys(item.metadata).length > 0
           ? item.metadata
@@ -393,42 +363,28 @@ export const SnapshotService = {
     return data;
   },
 
-  /** @deprecated Use the Files folder-select v2 flow (see
-   *  `useFolderSelection` hook + `RecoveryService.exportOrRestore`).
-   *  The new flow sends `folderPaths` in the payload so the server
-   *  resolves descendants server-side instead of materialising
-   *  potentially-huge id lists in the browser. Kept for back-compat
-   *  with the legacy OneDrive branch until FILES_FOLDER_SELECT_V2
-   *  reaches GA. */
-  async getOneDriveIdsByPrefix(snapshotId: string, folderPrefix: string): Promise<string[]> {
-    const url = `${API.SNAPSHOTS.ONEDRIVE(snapshotId)}/ids?folder_prefix=${encodeURIComponent(folderPrefix)}`;
-    const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch folder file ids');
-    const data = await res.json();
-    return Array.isArray(data.ids) ? data.ids : [];
-  },
 
   /** Live Graph lookup for subsites of a SharePoint site resource. Used by
    *  the Recovery page's Subsites panel. Returns whatever the tenant has
    *  now — not a snapshot-frozen view. */
-  async listSharePointSubsites(resourceId: string): Promise<{ resourceId: string; subsites: any[]; count: number }> {
+  async listSharePointSubsites(resourceId: string): Promise<{ resourceId: string; subsites: Subsite[]; count: number }> {
     const url = `${API.RESOURCES.LIST}/${resourceId}/subsites`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch subsites');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch subsites');
     return res.json();
   },
 
   async getContentSnapshots(resourceId: string): Promise<ContentSnapshotsResponse> {
     const url = API.SNAPSHOTS.CONTENT_SNAPSHOTS(resourceId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch content snapshots');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch content snapshots');
     return res.json();
   },
 
   async getSnapshotDetail(snapshotId: string): Promise<SnapshotItem> {
     const url = API.SNAPSHOTS.DETAIL(snapshotId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch snapshot detail');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshot detail');
     return res.json();
   },
 
@@ -482,7 +438,7 @@ export const SnapshotService = {
     // expect metadata.raw — inject the flat row as raw when the backend hasn't
     // already nested one inside metadata.
     if (data.content) {
-      data.content = data.content.map((item: any) => ({
+      data.content = data.content.map((item: SnapshotItemDetail) => ({
         ...item,
         metadata: item.metadata && Object.keys(item.metadata).length > 0
           ? item.metadata
@@ -503,10 +459,10 @@ export const SnapshotService = {
     // folder scopes to one archive folder (full nested path e.g. "Archive/2024").
     if (folder) url += `&folder=${encodeURIComponent(folder)}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch archive items');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch archive items');
     const data = await res.json();
     if (data.content) {
-      data.content = data.content.map((item: any) => ({
+      data.content = data.content.map((item: SnapshotItemDetail) => ({
         ...item,
         metadata: item.metadata && Object.keys(item.metadata).length > 0 ? item.metadata : { raw: item },
       }));
@@ -517,14 +473,14 @@ export const SnapshotService = {
   async getItemDetail(snapshotId: string, itemId: string): Promise<SnapshotItemDetail> {
     const url = API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch snapshot item detail');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch snapshot item detail');
     return res.json();
   },
 
-  async getItemContent(snapshotId: string, itemId: string): Promise<{ source: string; content: any }> {
+  async getItemContent(snapshotId: string, itemId: string): Promise<{ source: string; content: GraphRecord }> {
     const url = `${API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId)}/content`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch item content');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch item content');
     return res.json();
   },
 
@@ -544,7 +500,7 @@ export const SnapshotService = {
     const res = await fetch(`${API.RECOVERY.RESOURCES_WITH_BACKUPS}?${params}`, {
       headers: getAuthHeaders(),
     });
-    if (!res.ok) throw new Error('Failed to fetch resources with backups');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch resources with backups');
     return res.json();
   },
 
@@ -555,7 +511,7 @@ export const SnapshotService = {
     snapshotId: string,
     itemId: string,
     opts: { page?: number; size?: number; op?: string; val?: string } = {},
-  ): Promise<{ columns: string[]; rows: any[]; total: number; page: number; size: number; hasMore: boolean; firstColumn: string | null }> {
+  ): Promise<{ columns: string[]; rows: TableRow[]; total: number; page: number; size: number; hasMore: boolean; firstColumn: string | null }> {
     const params = new URLSearchParams();
     params.set('item_id', itemId);
     params.set('page', String(opts.page ?? 1));
@@ -564,7 +520,7 @@ export const SnapshotService = {
     if (opts.val !== undefined) params.set('search_val', opts.val);
     const url = `${API.SNAPSHOTS.AZURE_DB_TABLE(snapshotId)}?${params}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to load table rows');
+    if (!res.ok) throw await apiError(res, 'Failed to load table rows');
     return res.json();
   },
 
@@ -578,7 +534,7 @@ export const SnapshotService = {
       const res = await fetch(`${API.SNAPSHOTS.CHAT_GROUPS(snapshotId)}?page=${page}&size=${size}`, {
         headers: getAuthHeaders(),
       });
-      if (!res.ok) throw new Error('Failed to fetch conversations');
+      if (!res.ok) throw await apiError(res, 'Failed to fetch conversations');
       const data = await res.json();
       const groups = Array.isArray(data) ? data.slice((page - 1) * size, page * size) : data.content;
       return {
@@ -592,7 +548,7 @@ export const SnapshotService = {
     let url = `${API.SNAPSHOTS.FOLDERS}?snapshot_id=${snapshotId}&page=${page}&size=${size}`;
     if (itemType) url += `&item_type=${itemType}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch folders');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch folders');
     const data = await res.json();
     // Tolerate servers still returning a plain array (older snapshot-service builds).
     if (Array.isArray(data)) {
@@ -610,7 +566,7 @@ export const SnapshotService = {
   ): Promise<{ content: SnapshotFolder[]; total: number; page: number; size: number; hasMore: boolean }> {
     const url = `${API.SNAPSHOTS.FOLDERS}?snapshot_id=${archiveSnapshotId}&item_type=ARCHIVE_ITEM&category=${encodeURIComponent(category)}&size=500`;
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to fetch archive folders');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch archive folders');
     const data = await res.json();
     if (Array.isArray(data)) return { content: data, total: data.length, page: 1, size: data.length, hasMore: false };
     return data;
@@ -622,7 +578,7 @@ export const SnapshotService = {
   async listCalendarEvents(snapshotId: string, page = 1, size = 500, signal?: AbortSignal): Promise<CalendarEventListResponse> {
     const url = `${API.SNAPSHOTS.CALENDAR(snapshotId)}?page=${page}&size=${size}`;
     const res = await fetch(url, { headers: getAuthHeaders(), signal });
-    if (!res.ok) throw new Error('Failed to fetch calendar events');
+    if (!res.ok) throw await apiError(res, 'Failed to fetch calendar events');
     return res.json();
   },
 
@@ -836,7 +792,7 @@ export const SnapshotService = {
     if (queryStr) url += queryStr;
 
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) throw new Error('Failed to search snapshot items');
+    if (!res.ok) throw await apiError(res, 'Failed to search snapshot items');
     return res.json();
   },
 };

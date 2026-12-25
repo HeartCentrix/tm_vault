@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { getSavedTab, saveTabState } from '../services/navState';
 
 /**
@@ -25,19 +25,13 @@ export function usePersistentTab<T extends string>(
     return defaultTab;
   });
 
-  const setTab = useCallback((tab: T) => {
-    setActiveTab(tab);
-    saveTabState(subRouteKey, tab);
-  }, [subRouteKey]);
-
-  // When the current tab is not in the allowed tabs (e.g. switching serviceType),
-  // fall back to the default tab and persist it.
+  // Reset during render so a service switch cannot issue a query for the
+  // previous tab, even if the previous choice becomes valid again later.
+  const current = allowedTabs.includes(activeTab) ? activeTab : defaultTab;
+  if (activeTab !== current) setActiveTab(current);
   useEffect(() => {
-    if (!(allowedTabs as readonly string[]).includes(activeTab)) {
-      setActiveTab(defaultTab);
-      saveTabState(subRouteKey, defaultTab);
-    }
-  }, [activeTab, defaultTab, allowedTabs, subRouteKey]);
+    saveTabState(subRouteKey, current);
+  }, [subRouteKey, current]);
 
-  return [activeTab, setTab];
+  return [current, setActiveTab];
 }

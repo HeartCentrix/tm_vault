@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
+import { baseURL as origin } from './origin';
 
-const origin = process.env.E2E_URL || 'http://127.0.0.1:5191';
 test.use({ channel: 'chrome', baseURL: origin, viewport: { width: 1360, height: 800 } });
 
 const tenant = '10000000-0000-0000-0000-000000000001';

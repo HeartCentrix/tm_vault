@@ -181,8 +181,95 @@ describe('the dash in the Details cell', () => {
     ['a license skip', { warnings: { skipped_no_license: 2 } }, '2 skipped (no license)'],
     ['unavailable attachments', { operation: 'EXPORT', unavailable_attachment_count: 3 }, '3 unavailable attachments'],
     ['progress', { status: 'In Progress' }, '100%'],
+    ['a download deadline', { operation: 'EXPORT', exportExpiresAt: '2026-01-02' }, 'Download expires'],
+    ['an expired export', { operation: 'EXPORT', exportExpired: true }, 'Export expired'],
   ])('is gone beside %s', (_, over, words) => {
     expect(cell(over)).toContain(words);
     expect(cell(over)).not.toContain('<span>—</span>');
+  });
+});
+
+it('shows export expiry separately from the original outcome', () => {
+  const row = { ...item, operation: 'EXPORT', exportExpiresAt: '2026-01-02T00:00:00+00:00' };
+  const expired = render({ ...row, exportExpired: true });
+  expect(expired).toContain('Export expired');
+  expect(expired).toContain('Completed');
+  expect(expired).toContain('data-status="Done"');
+  expect(render({ ...row, exportExpired: false })).toContain('Download expires');
+  expect(render(item)).not.toContain('expires');
+});
+
+it('keeps audit-based download IDs out of job cancellation controls', () => {
+  const row: ActivityItem = { ...item, operation: 'DOWNLOAD', status: 'In Progress' };
+  const html = renderToStaticMarkup(
+    <table><tbody><ActivityRow item={row} displayedProgressPct={null} formatDate={value => value}
+      renderStatusIcon={(status, jobId) => <span>{jobId ? 'Cancel job' : status}</span>}
+    /></tbody></table>,
+  );
+  expect(html).toContain('In Progress');
+  expect(html).not.toContain('Cancel job');
+});
+
+describe('partial result explanations', () => {
+  it('shows the reason for a legacy partial backup instead of a clean completion', () => {
+    const html = render({ ...item, warnings: { partial: 2, sample: 'Two folders could not be read' } });
+    expect(html).toContain('data-status="Partial"');
+    expect(html).toContain('Two folders could not be read');
+    expect(html).not.toContain('Completed');
+  });
+
+  it('keeps byte totals and flags a missing reason', () => {
+    const html = render({ ...item, warnings: { failed: 1 }, details: '4 GiB backed up' });
+    expect(html).toContain('4 GiB backed up · Snapshot reason unavailable');
+  });
+
+  it.each(['RESTORE', 'EXPORT'])('shows %s item failures without the old completion prefix', operation => {
+    const html = render({ ...item, operation, status: 'Partial', details: 'Completed · 2 of 6 items failed · Access denied' });
+    expect(html).toContain('2 of 6 items failed · Access denied');
+    expect(html).not.toContain('Completed');
+  });
+});
+
+it('retains durable partial evidence when copy and provider processing both failed', () => {
+  const html = render({ ...item, warnings: { partial: 1 }, details: 'Mail folder incomplete',
+    copy_work: { state: 'FAILED' }, provider_work: { state: 'INCOMPLETE' } });
+  expect(html).toContain('data-status="Partial"');
+  expect(html).toContain('Backup records are incomplete');
+  expect(html).toContain('Some backup content could not be captured');
+  expect(html).toContain('Mail folder incomplete');
+});
+
+it('shows the manual backup initiator separately from the protected mailbox', () => {
+  expect(render({ ...item, actorEmail: 'admin@example.invalid' })).toContain('Requested by admin@example.invalid');
+  expect(render(item)).not.toContain('Requested by');
+});
+
+describe('an unfinished run that says what is missing', () => {
+  // The batch API sends such a run as Done with a warning count.
+  const row: ActivityItem = { ...item, batchId: 'b1', warnings: { partial: 1 },
+    exclusionSides: { backup: 2 }, exclusionSummary: '2 folders could not be finished.' };
+
+  it('reads Partial, keeps the size, and does not call the reason unavailable beside it', () => {
+    const html = render({ ...row, details: '4 GiB backed up' });
+    expect(html).toContain('data-status="Partial"');
+    expect(html).toContain('<span>4 GiB backed up</span><span>2 folders could not be finished.</span>');
+    expect(html).toContain('1 partial · 0 failed');
+    expect(html).not.toContain('unavailable');
+  });
+
+  it.each([null, { partial: 0, failed: 0 }, { skipped_no_license: 1 }])('stays Completed with exclusions when nothing is unfinished (%o)', warnings => {
+    const html = render({ ...row, warnings, exclusionSides: { microsoft: 2 } });
+    expect(html).toContain('data-status="Completed with exclusions"');
+    expect(html).not.toContain('Partial');
+  });
+
+  it('does not say Completed when nothing was stored', () => {
+    const html = render(row);
+    expect(html).toContain('2 folders could not be finished.');
+    expect(html).not.toMatch(/Completed|unavailable|—/);
+  });
+
+  it('still says the reason is unavailable when the server sent no sentence', () => {
+    expect(render({ ...row, exclusionSummary: null })).toContain('Snapshot reason unavailable');
   });
 });

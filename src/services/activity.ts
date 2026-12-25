@@ -1,3 +1,5 @@
+import { apiError } from './apiError';
+import { exportJobs } from './exportJobs';
 import { API } from '../config/api';
 import { collectIncompleteResourceIds, RETRY_DISPATCH_LIMIT } from '../utils/retryEligibility';
 import { copyWorkProgress } from '../utils/copyWorkProgress';
@@ -21,6 +23,8 @@ export interface ProviderWorkSummary {
 }
 
 export interface ActivityItem {
+  exportExpired?: boolean;
+  exportExpiresAt?: string;
   id: string;
   jobIds?: string[];
   start_time: string;
@@ -44,6 +48,7 @@ export interface ActivityItem {
     queued: number;
   };
   warnings?: { partial?: number; failed?: number; skipped_no_license?: number; sample?: string } | null;
+  actorEmail?: string | null;
   batchSource?: 'manual_bulk' | 'manual_user' | 'scheduler';
   progressPct?: number;
   bytesDone?: number;
@@ -218,6 +223,7 @@ export interface BatchChildren {
 }
 
 export interface ActivityListParams {
+  silent?: boolean;
   tenantId?: string;
   serviceType?: 'm365' | 'azure';
   startDate?: string;
@@ -229,11 +235,20 @@ export interface ActivityListParams {
 }
 
 export interface ActivityListResponse {
+  total_capped?: boolean;
+  backup_rollup_timed_out?: boolean;
   items: ActivityItem[];
   total: number;
   page: number;
   size: number;
   has_more: boolean;
+}
+
+export function activityNotice(result: Pick<ActivityListResponse, 'total_capped' | 'backup_rollup_timed_out'>) {
+  return [
+    result.backup_rollup_timed_out && 'Backup rows timed out. Refresh to retry.',
+    result.total_capped && 'Activity reached its scan limit. Narrow the date range to see older records.',
+  ].filter(Boolean).join(' ');
 }
 
 export async function getActivities(
@@ -243,6 +258,7 @@ export async function getActivities(
   let url = API.ACTIVITY.LIST;
   const queryParams = new URLSearchParams();
 
+  if (params?.silent) queryParams.set('_silent', '1');
   if (params?.tenantId) queryParams.append('tenantId', params.tenantId);
   if (params?.serviceType) queryParams.append('serviceType', params.serviceType);
   if (params?.startDate) queryParams.append('start_date', params.startDate);
@@ -259,7 +275,7 @@ export async function getActivities(
   // queueing another on top of it — five stacked date-filter fetches is
   // what turned an 8s load into a >60s frozen tab (BUG-005).
   const res = await fetch(url, signal ? { signal } : undefined);
-  if (!res.ok) throw new Error(`Failed to fetch activities: ${res.statusText}`);
+  if (!res.ok) throw await apiError(res, 'Failed to fetch activities');
   const data = await res.json();
 
   return {
@@ -273,14 +289,24 @@ export async function getActivities(
     page: data.page || 1,
     size: data.size || 50,
     has_more: data.has_more || false,
+    total_capped: data.total_capped === true,
+    backup_rollup_timed_out: data.backup_rollup_timed_out === true,
   };
 }
 
-export async function cancelJob(jobId: string): Promise<void> {
+export async function cancelJob(jobId: string): Promise<'pending' | 'cancelled'> {
+  // Cancel through the toast store when this tab also owns a pending
+  // browser download. It stops the header probe or chat subscription.
+  const tracked = exportJobs.getSnapshot().find(j => j.id === jobId);
+  if (tracked?.status === 'running') {
+    if (!await exportJobs.cancel(jobId)) throw new Error('Cancellation not confirmed');
+    return exportJobs.getSnapshot().some(j => j.id === jobId) ? 'pending' : 'cancelled';
+  }
   const res = await fetch(API.JOBS.CANCEL(jobId), { method: 'POST' });
   if (!res.ok && res.status !== 204) {
-    throw new Error(`Failed to cancel job: ${res.statusText}`);
+    throw await apiError(res, 'Failed to cancel job');
   }
+  return res.status === 202 ? 'pending' : 'cancelled';
 }
 
 export interface RetryOutcome {
@@ -340,7 +366,7 @@ export async function fetchBatchChildren(batchId: string): Promise<BatchChildren
   const url = `${API.ACTIVITY.LIST}/batches/${encodeURIComponent(batchId)}/children`;
   const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`Failed to fetch batch children: ${res.status} ${res.statusText}`);
+    throw await apiError(res, 'Failed to fetch batch children');
   }
   const data = await res.json();
   return {
@@ -364,6 +390,8 @@ export async function downloadActivityCSV(params?: ActivityListParams): Promise<
   if (queryString) url += `?${queryString}`;
 
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to download activities: ${res.statusText}`);
+  if (res.status === 422) throw new Error('Activity CSV exceeds the scan limit. Narrow the date range and retry.');
+  if (res.status === 503) throw new Error('Activity CSV is temporarily unavailable. Please retry.');
+  if (!res.ok) throw await apiError(res, 'Failed to download activities');
   return res.blob();
 }

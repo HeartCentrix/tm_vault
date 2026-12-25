@@ -28,7 +28,7 @@ interface Secret {
   type: string;
   name: string;
   description: string;
-  metadata: Record<string, any>;
+  metadata: { default?: boolean; managed?: string; login?: string; provider?: string; keyId?: string };
   isDefault: boolean;
   createdAt?: string;
 }
@@ -48,8 +48,8 @@ export default function SecretsTab({ tenantId }: { tenantId: string }) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setSecrets(data.items || []);
-    } catch (e: any) {
-      setError(String(e?.message || e));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -60,12 +60,17 @@ export default function SecretsTab({ tenantId }: { tenantId: string }) {
   const deleteSecret = async (id: string) => {
     if (!window.confirm('Delete this secret?')) return;
     try {
-      await fetch(`${API.BASE_URL}/tenants/${tenantId}/secrets/${id}`, {
+      const response = await fetch(`${API.BASE_URL}/tenants/${tenantId}/secrets/${id}`, {
         method: 'DELETE',
       });
+      if (!response.ok) throw new Error();
+      setError(null);
       setSecrets(prev => prev.filter(s => s.id !== id));
       setDetailSecret(null);
-    } catch (e) { /* no-op */ }
+    } catch {
+      setDetailSecret(null);
+      setError('Could not confirm deletion. Refresh the list before trying again.');
+    }
   };
 
   // Service-managed default row — always visible, matches the screenshot.
@@ -92,7 +97,7 @@ export default function SecretsTab({ tenantId }: { tenantId: string }) {
         <span className="secrets-info-icon" title="Encryption keys are configured in the At-rest encryption panel above. Secret material is never stored here.">ⓘ</span>
       </p>
 
-      {error && <div className="secrets-error">{error}</div>}
+      {error && <div role="alert" className="secrets-error">{error}</div>}
       {loading ? (
         <div className="empty-state"><p>Loading secrets…</p></div>
       ) : (

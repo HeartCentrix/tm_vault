@@ -64,3 +64,38 @@ export function withParentFolders<F extends { path: string; count: number }>(fol
   }
   return [...folders, ...[...added].map(([path, count]) => ({ path, count }) as F)];
 }
+
+// A recursive folder tick is one inclusion. Keeping a second tick on a
+// descendant would silently reselect it when the parent is cleared.
+export function toggleFolderRoot(current: Set<string>, path: string): Set<string> {
+  if (!path.trim() || (!current.has(path) && isCovered(path, current))) return current;
+  const next = new Set([...current].filter(p => !isCovered(p, [path])));
+  if (!current.has(path)) next.add(path);
+  return next;
+}
+
+// Index paths once, avoiding a scan of every selected item for each checkbox.
+export function folderChecks(ticked: Set<string>, pickedPaths: Iterable<string>, excludedPaths: Iterable<string>) {
+  function ancestors(paths: Iterable<string>) {
+    const result = new Set<string>();
+    for (const path of paths) {
+      if (!path || result.has(path)) continue;
+      result.add(path);
+      for (let i = path.lastIndexOf('/'); i > 0; i = path.lastIndexOf('/', i - 1)) {
+        result.add(path.slice(0, i));
+      }
+      if (path.startsWith('/')) result.add('/');
+    }
+    return result;
+  }
+  const picked = ancestors([...ticked, ...pickedPaths]);
+  const excluded = ancestors(excludedPaths);
+  return (path: string) => {
+    const covered = isCovered(path, ticked);
+    return {
+      checked: covered && !excluded.has(path),
+      partial: covered ? excluded.has(path) : picked.has(path),
+      inherited: covered && !ticked.has(path),
+    };
+  };
+}

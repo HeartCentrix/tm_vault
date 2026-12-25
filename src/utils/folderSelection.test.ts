@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderScope, isCovered, withParentFolders } from './folderSelection';
+import { folderChecks, toggleFolderRoot, folderScope, isCovered, withParentFolders } from './folderSelection';
 
 // TM-scale folders (a 317k-message shared inbox) must never be enumerated in the browser: a folder tick is
 // sent as its path and the server expands it (with subfolders); only hand-picked rows travel as ids.
@@ -64,6 +64,24 @@ describe('withParentFolders', () => {
     const list = [{ path: 'Contacts', count: 3 }, { path: 'Contacts/Work', count: 2 }];
     expect(withParentFolders(list)).toEqual(list);
   });
+});
+
+it('collapses redundant roots without selecting prefix siblings or reviving children on clear', () => {
+  const selected = toggleFolderRoot(new Set(['/Inbox/Projects', '/Inbox-Old']), '/Inbox');
+  expect([...selected]).toEqual(['/Inbox-Old', '/Inbox']);
+  expect(toggleFolderRoot(selected, '/Inbox/Projects')).toBe(selected);
+  expect([...toggleFolderRoot(selected, '/Inbox')]).toEqual(['/Inbox-Old']);
+  expect(toggleFolderRoot(selected, ' ')).toBe(selected);
+});
+
+it('shows partial parent and inherited checks for explicit picks and exclusions', () => {
+  const state = folderChecks(new Set(['/Inbox']), ['/Sent/Work'], ['/Inbox/Projects']);
+  expect(state('/Inbox')).toEqual({ checked: false, partial: true, inherited: false });
+  expect(state('/Inbox/Projects')).toEqual({ checked: false, partial: true, inherited: true });
+  expect(state('/Inbox/Other')).toEqual({ checked: true, partial: false, inherited: true });
+  expect(state('/Inbox-Old')).toEqual({ checked: false, partial: false, inherited: false });
+  expect(state('/Sent').partial).toBe(true);
+  expect(state('/').partial).toBe(true);
 });
 
 describe('many ticks', () => {
