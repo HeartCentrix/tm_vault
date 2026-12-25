@@ -2044,6 +2044,7 @@ html[data-theme="dark"],
 [data-theme="dark"] .chat-quote-sender      { color: var(--tm-accent-soft) !important; }
 [data-theme="dark"] .chat-item-quote        { color: var(--tm-body-2) !important; border-left-color: var(--tm-border) !important; }
 [data-theme="dark"] .chat-item-quote-sender { color: var(--tm-accent-soft) !important; }
+[data-theme="dark"] .chat-card             { border-color: var(--tm-border) !important; }
 [data-theme="dark"] .chat-deleted           { color: var(--tm-body) !important; }
 
 [data-theme="dark"] .chat-attachment-chip {

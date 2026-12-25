@@ -477,6 +477,14 @@ export const SnapshotService = {
     return res.json();
   },
 
+  /** Every row of a backup, whatever its type. Also reads a run that found nothing new and points at an earlier
+   *  one, for which /files is empty. */
+  async listAnyItems(snapshotId: string, page = 1, size = 1000): Promise<SnapshotItemListResponse> {
+    const res = await fetch(`${API.SNAPSHOTS.ITEMS(snapshotId)}?page=${page}&size=${size}`, { headers: getAuthHeaders() });
+    if (!res.ok) throw new Error('Failed to fetch snapshot items');
+    return res.json();
+  },
+
   async getItemContent(snapshotId: string, itemId: string): Promise<{ source: string; content: GraphRecord }> {
     const url = `${API.SNAPSHOTS.ITEM_DETAIL(snapshotId, itemId)}/content`;
     const res = await fetch(url, { headers: getAuthHeaders() });

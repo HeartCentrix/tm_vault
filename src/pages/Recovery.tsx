@@ -32,6 +32,7 @@ import { selectLoadedRows, pageCoverage } from '../utils/pageSelection';
 import { pointTimeline, actionPoint } from '../utils/recoveryPoint';
 import { matchesText } from '../utils/recoverySearch';
 import { type PendingFolder, selectionLabel } from '../utils/selectionLabel';
+import { isTaskKind, taskSelection, type TaskRow } from '../utils/taskTree';
 import { toggleSelection } from '../utils/toggleSelection';
 import { AzureDbView } from './recovery/azureDatabase';
 import { CalendarMonthView } from './recovery/calendar';
@@ -42,6 +43,7 @@ import { PowerBiFilesView } from './recovery/powerBi';
 import { ChatItemRow, EmailItemRow, ContactItemRow, ItemPreview } from './recovery/previews';
 import { type ContentType, NO_FOLDERS, folderCheckbox, inactiveFolder, getInitials } from './recovery/shared';
 import { type SiteSelection, SharePointView } from './recovery/sharePoint';
+import { TasksView } from './recovery/taskViews';
 import './Recovery.css';
 
 // Preserve the existing named preview API for standalone consumers.
@@ -72,6 +74,7 @@ export {
 const DEDICATED_RECOVERY_VIEWS = new Set([
   'sharepoint_site', 'power_bi', 'entra_directory', 'azure_vm', 'azure_sql',
   'azure_postgresql', 'azure_postgresql_single', 'm365_group', 'teams_channel', 'entra_group',
+  'planner', 'todo',
 ]);
 
 // Resource-kind enum → human label. Drives the resource rows' kind pill
@@ -110,6 +113,7 @@ function getKindLabel(kind: string): string {
     user_chats: 'Chats',
     user_contacts: 'Contacts',
     user_calendar: 'Calendar',
+    todo: 'To Do',
   };
   if (labels[kind]) return labels[kind];
   if (!kind) return 'Unknown';
@@ -1349,6 +1353,14 @@ export default function Recovery() {
     onRows: onSiteRows,
     onFolders: setSiteFolders,
   };
+  // Planner / To Do: ticks are task rows; the plan, bucket and details they need are added at the dialogs.
+  const [taskRows, setTaskRows] = useState<TaskRow[]>([]);
+  const onTaskRows = useCallback((rows: TaskRow[]) => { setTaskRows(rows); setSelectedItems(new Set()); }, []);
+  const tickTasks = useCallback((ids: string[], checked: boolean) => setSelectedItems(prev => {
+    const next = new Set(prev);
+    for (const id of ids) if (checked) next.add(id); else next.delete(id);
+    return next;
+  }), []);
   // Its "clear" (drill in / out) also drops the folder ticks.
   const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
     setSelectedItems(checked ? new Set(ids) : new Set());
@@ -1632,6 +1644,19 @@ export default function Recovery() {
               />
             </div>
           </>
+        );
+      }
+      if (isTaskKind(selectedResource.kind)) {
+        return (
+          <TasksView
+            key={selectedResource.id}
+            kind={selectedResource.kind}
+            snapshotId={selectedSnapshotId}
+            selectedItems={selectedItems}
+            onTick={tickTasks}
+            onRows={onTaskRows}
+            preview={item => <ItemPreview item={item as RecoveryItem} />}
+          />
         );
       }
       if (selectedResource.kind === 'power_bi') {
@@ -2974,7 +2999,8 @@ export default function Recovery() {
           && calendarFilterActive && !calendarScope.error;
         const calendarFolderScope = useCalendarFilter && calendarScope.folderPaths.length
           ? calendarScope.folderPaths : null;
-        const explicitIds = useCalendarFilter ? calendarScope.itemIds : Array.from(selectedItems);
+        const explicitIds = useCalendarFilter ? calendarScope.itemIds
+          : isTaskKind(selectedResource?.kind) ? taskSelection(taskRows, selectedItems) : Array.from(selectedItems);
         // Un-ticked rows inside ticked folders, minus anything currently
         // ticked (a later select-all / folder re-tick wins over an old
         // un-tick — the resolver subtracts exclusions from the union, so

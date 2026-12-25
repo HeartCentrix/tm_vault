@@ -1,6 +1,7 @@
 import { toggleSelection } from '../utils/toggleSelection';
 import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useState } from 'react';
+import { isTaskKind } from '../utils/taskTree';
 import { useParams } from 'react-router-dom';
 import './RestoreModal.css';
 import { RestoreService } from '../services/restore';
@@ -350,6 +351,26 @@ export function RestoreModal({ isOpen, onClose, itemIds, snapshotIds, itemName, 
         {resourceKind === 'entra_directory' ? (
           <div className="modal-columns">
             <EntraRestoreForm onChange={setEntraSelection} />
+          </div>
+        ) : isTaskKind(resourceKind) ? (
+          <div className="modal-columns">
+            <div className="modal-col">
+              <label className="radio-row">
+                <input type="radio" checked={scope === 'selected'} onChange={() => setScope('selected')} />
+                <span>Recover selected tasks</span>
+              </label>
+              <label className="radio-row">
+                <input type="radio" checked={scope === 'full'} onChange={() => setScope('full')} />
+                <span>{resourceKind === 'todo' ? 'Recover all lists' : 'Recover all plans'}</span>
+              </label>
+            </div>
+            <div className="modal-col">
+              <div className="restore-item-info">
+                {resourceKind === 'todo'
+                  ? 'Tasks go into a new list with the name of the backed-up list, for the same person. Existing lists are not changed.'
+                  : 'Tasks go into a new plan with the name of the backed-up plan, in the same group, with their buckets. Existing plans are not changed. People assigned to a task are not restored.'}
+              </div>
+            </div>
           </div>
         ) : resourceKind === 'sharepoint_site' ? (
           // SharePoint sites aren't mailboxes — the Mail / OneDrive /

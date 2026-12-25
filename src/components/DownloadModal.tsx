@@ -2,6 +2,7 @@ import { toggleSelection } from '../utils/toggleSelection';
 import { chatExportError } from '../services/chatErrors';
 import { pointLabel } from '../utils/recoveryPoint';
 import { useEffect, useRef, useState } from 'react';
+import { isTaskKind } from '../utils/taskTree';
 import './RestoreModal.css';
 import './DownloadModal.css';
 import { RecoveryService } from '../services/recovery';
@@ -467,7 +468,7 @@ function DownloadSession({
     // (mailbox / entra_user). For file-family resources (SharePoint
     // sites today, OneDrive tomorrow) scope='all' means "download the
     // whole resource" — there's no workload axis to pick from.
-    const isFilesFamily = resourceKind === 'sharepoint_site' || resourceKind === 'power_bi';
+    const isFilesFamily = resourceKind === 'sharepoint_site' || resourceKind === 'power_bi' || isTaskKind(resourceKind);
     if (scope === 'all' && !isFilesFamily && workloads.size === 0) {
       setError('Select at least one workload.');
       return;
@@ -557,6 +558,28 @@ function DownloadSession({
         ) : resourceKind === 'power_bi' ? (
           <div className="modal-columns">
             <p>Download {selectedCount} selected Power BI {selectedCount === 1 ? 'file' : 'files'} as ZIP.</p>
+          </div>
+        ) : isTaskKind(resourceKind) ? (
+          <div className="modal-columns">
+            <div className="modal-col">
+              <label className="radio-row">
+                <input type="radio" checked={scope === 'selected'} onChange={() => setScope('selected')} />
+                <span>
+                  Download selected tasks
+                  {selectedCount > 0 && <strong> ({selectedCount.toLocaleString()})</strong>}
+                </span>
+              </label>
+              <label className="radio-row">
+                <input type="radio" checked={scope === 'all'} onChange={() => setScope('all')} />
+                <span>{resourceKind === 'todo' ? 'Download all lists' : 'Download all plans'}</span>
+              </label>
+            </div>
+            <div className="modal-col">
+              <div className="radio-row"><span>Export format: <strong>ZIP</strong></span></div>
+              <div className="restore-item-info" style={{ marginTop: 8 }}>
+                One JSON file for each {resourceKind === 'todo' ? 'list, task, checklist' : 'plan, bucket, task'} and its details.
+              </div>
+            </div>
           </div>
         ) : resourceKind === 'sharepoint_site' ? (
           // SharePoint sites aren't mailboxes — the Mail/Contacts/Calendar

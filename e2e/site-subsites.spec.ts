@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { baseURL as origin } from './origin';
 
-test.use({ channel: 'chrome', baseURL: origin, viewport: { width: 1360, height: 800 } });
+test.use({ baseURL: origin, viewport: { width: 1360, height: 800 } });
 
 const tenant = '10000000-0000-0000-0000-000000000001';
 const resource = '20000000-0000-0000-0000-000000000009';

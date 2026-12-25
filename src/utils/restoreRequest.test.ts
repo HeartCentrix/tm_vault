@@ -104,3 +104,17 @@ describe('restore validation', () => {
     expect(validation({ isPowerDlpItem: true, destination: 'another' })).toBeUndefined();
   });
 });
+
+describe('Planner and To Do', () => {
+  it('sends the picked rows, and no folder or overwrite choice: a restore always makes new plans / lists', () => {
+    expect(request({ resourceKind: 'planner', originalSub: 'overwrite', itemIds: ['task', 'plan'] })).toEqual({
+      snapshotIds: ['snapshot'], restoreType: 'IN_PLACE', selectionScope: 'SELECTED', itemIds: ['task', 'plan'], overwrite: false });
+    expect(request({ resourceKind: 'todo' }).targetFolder).toBeUndefined();
+  });
+  it('the whole backup is not narrowed to mailbox workloads, which would drop every task', () => {
+    for (const resourceKind of ['planner', 'todo']) {
+      expect(validation({ resourceKind, scope: 'full', workloads: new Set() })).toBeUndefined();
+      expect(request({ resourceKind, scope: 'full' })).toMatchObject({ selectionScope: 'ALL', itemIds: [], workloads: undefined });
+    }
+  });
+});
