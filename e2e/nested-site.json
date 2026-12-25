@@ -1,0 +1,806 @@
+{
+ "external_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+ "name": "tmv-shape-nested-1225",
+ "rows": [
+  {
+   "id": "50000000-0000-0000-0000-000000000001",
+   "name": "Composed Looks",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/0aa64481-3700-4ca2-9bc3-aa8c6d2343f8",
+    "site_label": "Finance/Archive",
+    "template": "designcatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Archive/_catalogs/design",
+    "last_modified": "2026-12-25T04:21:20Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000002",
+   "name": "Documents",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/0aa64481-3700-4ca2-9bc3-aa8c6d2343f8",
+    "site_label": "Finance/Archive",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Archive/Shared%20Documents",
+    "last_modified": "2026-12-25T04:21:48Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000003",
+   "name": "Master Page Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/0aa64481-3700-4ca2-9bc3-aa8c6d2343f8",
+    "site_label": "Finance/Archive",
+    "template": "masterpagecatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Archive/_catalogs/masterpage",
+    "last_modified": "2026-12-25T04:21:21Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000004",
+   "name": "MicroFeed",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/0aa64481-3700-4ca2-9bc3-aa8c6d2343f8",
+    "site_label": "Finance/Archive",
+    "template": "544",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Archive/Lists/PublishedFeed",
+    "last_modified": "2026-12-25T04:21:28Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000005",
+   "name": "Site Assets",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/0aa64481-3700-4ca2-9bc3-aa8c6d2343f8",
+    "site_label": "Finance/Archive",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Archive/SiteAssets",
+    "last_modified": "2026-12-25T04:21:25Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000006",
+   "name": "Site Pages",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/0aa64481-3700-4ca2-9bc3-aa8c6d2343f8",
+    "site_label": "Finance/Archive",
+    "template": "webpagelibrary",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Archive/SitePages",
+    "last_modified": "2026-12-25T04:21:29Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000007",
+   "name": "tmv-shape-list-Finance-Archive",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/0aa64481-3700-4ca2-9bc3-aa8c6d2343f8",
+    "site_label": "Finance/Archive",
+    "template": "genericlist",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Archive/Lists/tmvshapelistFinanceArchive",
+    "last_modified": "2026-12-25T04:21:49Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000008",
+   "name": "tmv-shape-Finance-Archive.txt",
+   "itemType": "FILE",
+   "folderPath": "Finance/Archive/lists/Documents",
+   "contentSize": 26,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000009",
+   "name": "row of Finance-Archive",
+   "itemType": "SHAREPOINT_LIST_ITEM",
+   "folderPath": "Finance/Archive/lists/tmv-shape-list-Finance-Archive/Finance/Archive/Lists/tmvshapelistFinanceArchive",
+   "contentSize": 0,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000010",
+   "name": "Composed Looks",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/4f70c3fe-b34a-4fa1-a7e4-b1078a7af4a6",
+    "site_label": "Finance",
+    "template": "designcatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/_catalogs/design",
+    "last_modified": "2026-12-25T04:21:10Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000011",
+   "name": "Documents",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/4f70c3fe-b34a-4fa1-a7e4-b1078a7af4a6",
+    "site_label": "Finance",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Shared%20Documents",
+    "last_modified": "2026-12-25T04:21:46Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000012",
+   "name": "Master Page Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/4f70c3fe-b34a-4fa1-a7e4-b1078a7af4a6",
+    "site_label": "Finance",
+    "template": "masterpagecatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/_catalogs/masterpage",
+    "last_modified": "2026-12-25T04:21:10Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000013",
+   "name": "MicroFeed",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/4f70c3fe-b34a-4fa1-a7e4-b1078a7af4a6",
+    "site_label": "Finance",
+    "template": "544",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Lists/PublishedFeed",
+    "last_modified": "2026-12-25T04:21:17Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000014",
+   "name": "Site Assets",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/4f70c3fe-b34a-4fa1-a7e4-b1078a7af4a6",
+    "site_label": "Finance",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/SiteAssets",
+    "last_modified": "2026-12-25T04:21:14Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000015",
+   "name": "Site Pages",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/4f70c3fe-b34a-4fa1-a7e4-b1078a7af4a6",
+    "site_label": "Finance",
+    "template": "webpagelibrary",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/SitePages",
+    "last_modified": "2026-12-25T04:21:18Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000016",
+   "name": "tmv-shape-list-Finance",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Finance/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/4f70c3fe-b34a-4fa1-a7e4-b1078a7af4a6",
+    "site_label": "Finance",
+    "template": "genericlist",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Finance/Lists/tmvshapelistFinance",
+    "last_modified": "2026-12-25T04:21:47Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000017",
+   "name": "tmv-shape-Finance.txt",
+   "itemType": "FILE",
+   "folderPath": "Finance/lists/Documents",
+   "contentSize": 18,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000018",
+   "name": "row of Finance",
+   "itemType": "SHAREPOINT_LIST_ITEM",
+   "folderPath": "Finance/lists/tmv-shape-list-Finance/Finance/Lists/tmvshapelistFinance",
+   "contentSize": 0,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000019",
+   "name": "Composed Looks",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/c4abb74d-ce74-44b0-b394-a70d23e4c1c1",
+    "site_label": "Projects/Archive",
+    "template": "designcatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Archive/_catalogs/design",
+    "last_modified": "2026-12-25T04:21:00Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000020",
+   "name": "Documents",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/c4abb74d-ce74-44b0-b394-a70d23e4c1c1",
+    "site_label": "Projects/Archive",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Archive/Shared%20Documents",
+    "last_modified": "2026-12-25T04:21:44Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000021",
+   "name": "Master Page Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/c4abb74d-ce74-44b0-b394-a70d23e4c1c1",
+    "site_label": "Projects/Archive",
+    "template": "masterpagecatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Archive/_catalogs/masterpage",
+    "last_modified": "2026-12-25T04:21:00Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000022",
+   "name": "MicroFeed",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/c4abb74d-ce74-44b0-b394-a70d23e4c1c1",
+    "site_label": "Projects/Archive",
+    "template": "544",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Archive/Lists/PublishedFeed",
+    "last_modified": "2026-12-25T04:21:07Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000023",
+   "name": "Site Assets",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/c4abb74d-ce74-44b0-b394-a70d23e4c1c1",
+    "site_label": "Projects/Archive",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Archive/SiteAssets",
+    "last_modified": "2026-12-25T04:21:04Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000024",
+   "name": "Site Pages",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/c4abb74d-ce74-44b0-b394-a70d23e4c1c1",
+    "site_label": "Projects/Archive",
+    "template": "webpagelibrary",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Archive/SitePages",
+    "last_modified": "2026-12-25T04:21:08Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000025",
+   "name": "tmv-shape-list-Projects-Archive",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/Archive/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/c4abb74d-ce74-44b0-b394-a70d23e4c1c1",
+    "site_label": "Projects/Archive",
+    "template": "genericlist",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Archive/Lists/tmvshapelistProjectsArchive",
+    "last_modified": "2026-12-25T04:21:45Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000026",
+   "name": "tmv-shape-Projects-Archive.txt",
+   "itemType": "FILE",
+   "folderPath": "Projects/Archive/lists/Documents",
+   "contentSize": 27,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000027",
+   "name": "row of Projects-Archive",
+   "itemType": "SHAREPOINT_LIST_ITEM",
+   "folderPath": "Projects/Archive/lists/tmv-shape-list-Projects-Archive/Projects/Archive/Lists/tmvshapelistProjectsArchive",
+   "contentSize": 0,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000028",
+   "name": "Composed Looks",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/e7195e8d-7229-4fcb-a7a8-afe2a68d024e",
+    "site_label": "Projects",
+    "template": "designcatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/_catalogs/design",
+    "last_modified": "2026-12-25T04:20:43Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000029",
+   "name": "Documents",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/e7195e8d-7229-4fcb-a7a8-afe2a68d024e",
+    "site_label": "Projects",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Shared%20Documents",
+    "last_modified": "2026-12-25T04:21:43Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000030",
+   "name": "Master Page Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/e7195e8d-7229-4fcb-a7a8-afe2a68d024e",
+    "site_label": "Projects",
+    "template": "masterpagecatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/_catalogs/masterpage",
+    "last_modified": "2026-12-25T04:20:44Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000031",
+   "name": "MicroFeed",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/e7195e8d-7229-4fcb-a7a8-afe2a68d024e",
+    "site_label": "Projects",
+    "template": "544",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Lists/PublishedFeed",
+    "last_modified": "2026-12-25T04:20:57Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000032",
+   "name": "Site Assets",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/e7195e8d-7229-4fcb-a7a8-afe2a68d024e",
+    "site_label": "Projects",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/SiteAssets",
+    "last_modified": "2026-12-25T04:20:50Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000033",
+   "name": "Site Pages",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/e7195e8d-7229-4fcb-a7a8-afe2a68d024e",
+    "site_label": "Projects",
+    "template": "webpagelibrary",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/SitePages",
+    "last_modified": "2026-12-25T04:20:58Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000034",
+   "name": "tmv-shape-list-Projects",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "Projects/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/e7195e8d-7229-4fcb-a7a8-afe2a68d024e",
+    "site_label": "Projects",
+    "template": "genericlist",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Projects/Lists/tmvshapelistProjects",
+    "last_modified": "2026-12-25T04:21:44Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000035",
+   "name": "tmv-shape-Projects.txt",
+   "itemType": "FILE",
+   "folderPath": "Projects/lists/Documents",
+   "contentSize": 19,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000036",
+   "name": "row of Projects",
+   "itemType": "SHAREPOINT_LIST_ITEM",
+   "folderPath": "Projects/lists/tmv-shape-list-Projects/Projects/Lists/tmvshapelistProjects",
+   "contentSize": 0,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000037",
+   "name": "Composed Looks",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "designcatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/design",
+    "last_modified": "2026-12-18T16:56:42Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000038",
+   "name": "Converted Forms",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "10102",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/IWConvertedForms",
+    "last_modified": "2026-12-25T04:35:48Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000039",
+   "name": "Documents",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Shared%20Documents",
+    "last_modified": "2026-12-25T04:21:40Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000040",
+   "name": "Form Templates",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/FormServerTemplates",
+    "last_modified": "2026-12-25T04:17:38Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000041",
+   "name": "List Template Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "listtemplatecatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/lt",
+    "last_modified": "2026-12-18T16:56:40Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000042",
+   "name": "Master Page Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "masterpagecatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/masterpage",
+    "last_modified": "2026-12-25T04:17:52Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000043",
+   "name": "Site Assets",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/SiteAssets",
+    "last_modified": "2026-12-18T16:56:49Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000044",
+   "name": "Site Pages",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "webpagelibrary",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/SitePages",
+    "last_modified": "2026-12-18T16:56:52Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000045",
+   "name": "Solution Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "solutioncatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/solutions",
+    "last_modified": "2026-12-18T16:56:39Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000046",
+   "name": "Style Library",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "documentlibrary",
+    "is_catalog": false,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Style%20Library",
+    "last_modified": "2026-12-18T16:56:40Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000047",
+   "name": "TaxonomyHiddenList",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "genericlist",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Lists/TaxonomyHiddenList",
+    "last_modified": "2026-12-25T04:17:35Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000048",
+   "name": "Theme Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "themecatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/theme",
+    "last_modified": "2026-12-18T16:56:45Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000049",
+   "name": "User Information List",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "userinformation",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/users",
+    "last_modified": "2026-12-25T04:21:46Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000050",
+   "name": "Web Part Gallery",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "webpartcatalog",
+    "is_catalog": true,
+    "is_library": true,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/wp",
+    "last_modified": "2026-12-25T04:17:39Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000051",
+   "name": "appdata",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "appdatacatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/appdata",
+    "last_modified": "2026-12-18T16:56:42Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000052",
+   "name": "appfiles",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "appfilescatalog",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/_catalogs/appfiles",
+    "last_modified": "2026-12-18T16:56:42Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000053",
+   "name": "tmv-shape-list-top",
+   "itemType": "SHAREPOINT_LIST",
+   "folderPath": "tmv-shape-nested-1225/lists",
+   "contentSize": 0,
+   "metadata": {
+    "site_id": "contoso.sharepoint.com/97b06295-5d9e-4f1d-832d-d1388245c156/56fb6927-2c2e-4d51-ba3c-3f0d68ae9cff",
+    "site_label": "tmv-shape-nested-1225",
+    "template": "genericlist",
+    "is_catalog": false,
+    "is_library": false,
+    "web_url": "https://contoso.sharepoint.com/sites/tmv-shape-nested-1225/Lists/tmvshapelisttop",
+    "last_modified": "2026-12-25T04:21:42Z"
+   }
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000054",
+   "name": "tmv-shape-top.txt",
+   "itemType": "FILE",
+   "folderPath": "tmv-shape-nested-1225/lists/Documents",
+   "contentSize": 14,
+   "metadata": {}
+  },
+  {
+   "id": "50000000-0000-0000-0000-000000000055",
+   "name": "row of top",
+   "itemType": "SHAREPOINT_LIST_ITEM",
+   "folderPath": "tmv-shape-nested-1225/lists/tmv-shape-list-top/Lists/tmvshapelisttop",
+   "contentSize": 0,
+   "metadata": {}
+  }
+ ]
+}

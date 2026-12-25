@@ -65,3 +65,20 @@ describe('withParentFolders', () => {
     expect(withParentFolders(list)).toEqual(list);
   });
 });
+
+describe('many ticks', () => {
+  it('a set of ticks answers like a list of ticks', () => {
+    const ticks = ['/', '/Inbox/', 'A/B', 'A/lists'];
+    const paths = ['', '/', '/x', '/Inbox', '/Inbox/a', 'A', 'A/B', 'A/B/c', 'A/Bc', 'A/lists/x', 'Inbox'];
+    const others = Array.from({ length: 20 }, (_, i) => `Other ${i}`);
+    for (const one of ticks) for (const p of paths) expect([p, isCovered(p, new Set([one, ...others]))]).toEqual([p, isCovered(p, [one])]);
+  });
+  it('600 ticked subsites over 100,000 folders are counted at once', () => {
+    const many = Array.from({ length: 100_000 }, (_, i) => ({ path: `Site ${i % 600}/lists/Documents/Folder ${i}`, count: 1 }));
+    const ticked = new Set(Array.from({ length: 600 }, (_, i) => `Site ${i}`));
+    const t0 = performance.now();
+    const scope = folderScope({ ticked, selectedIds: [], folderOf: () => undefined, excluded: [], folders: many });
+    expect(scope.count).toBe(100_000);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
+});

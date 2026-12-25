@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
-  SnapshotService, CONTENT_TABS, CONTENT_TAB_LABELS, calendarSelectionScope,
+  SnapshotService, CONTENT_TABS, CONTENT_TAB_LABELS, MAX_ENUMERATED_ITEM_IDS, calendarSelectionScope,
   type SnapshotItem, type SnapshotFolder, type ResourceWithBackups, type CalendarEvent, type ContentTab,
   type ContentSnapshotsResponse, type CalendarSelectionScope, type SnapshotItemDetail,
 } from '../services/snapshot';
@@ -9,8 +9,10 @@ import { type RecoveryItem } from '../services/recovery';
 import { initialChatSelection } from '../utils/chatSelection';
 import { walkAllPages } from '../utils/folderWalk';
 import { folderScope, isCovered, withParentFolders } from '../utils/folderSelection';
+import { containerIds, siteTree, type SiteNode } from '../utils/siteTree';
 
 const NO_FOLDERS: Set<string> = new Set();
+const NO_ROWS: SnapshotItemDetail[] = [];
 
 
 // Views that render a resource's whole file list (SharePoint, Groups & Teams, Entra, Power BI, Azure DB)
@@ -3416,8 +3418,8 @@ interface SiteSelection {
   onTick: (path: string) => void;
   /** Rows the view has loaded: lets ticked folders show them ticked and turns an untick into an exclusion. */
   onRows: (rows: Array<{ id: string; folderPath?: string | null }>) => void;
-  /** Every folder with its own (non-rolled-up) item count: the selection count. */
-  onFolders: (folders: SnapshotFolder[]) => void;
+  /** Every folder with its own (non-rolled-up) item count: the selection count. And the list rows. */
+  onFolders: (folders: SnapshotFolder[], lists: SnapshotItemDetail[]) => void;
 }
 
 // Rows per request in the SharePoint / group Files view. The view never holds a whole site: it lists
@@ -3425,9 +3427,12 @@ interface SiteSelection {
 const SP_PAGE = 200;
 
 function SharePointView({
-  resourceId, snapshots, selectedItems, onToggleItem, onSelectAll, siteSelection,
+  resourceId, siteId, siteName, snapshots, selectedItems, onToggleItem, onSelectAll, siteSelection,
 }: {
   resourceId: string;
+  /** Microsoft's id and the title of the backed-up site: tell it from its subsites. */
+  siteId?: string;
+  siteName?: string;
   snapshots: SnapshotItem[];
   selectedItems: Set<string>;
   onToggleItem: (id: string) => void;
@@ -3457,9 +3462,11 @@ function SharePointView({
   const [itemsLoading, setItemsLoading] = useState(false);
   const [moreLoading, setMoreLoading] = useState(false);
   const [itemsError, setItemsError] = useState<string | null>(null);
-  // Path inside "{site_label}/lists/" — e.g. ["Site Pages"] or ["Site Pages","Templates"].
-  // Empty array shows the lists themselves as folders.
+  // The open subsite (null: the site itself), and the path inside its "{site_label}/lists/" — e.g.
+  // ["Site Pages"] or ["Site Pages","Templates"]. Empty array shows its subsites and lists as folders.
+  const [spSite, setSpSite] = useState<string | null>(null);
   const [spPath, setSpPath] = useState<string[]>([]);
+  const openAt = (site: string | null, path: string[]) => { setSpSite(site); setSpPath(path); };
   const onFolders = siteSelection?.onFolders;
   const onRows = siteSelection?.onRows;
   const latestId = latestSnapshot?.id;
@@ -3480,7 +3487,7 @@ function SharePointView({
         if (cancelled) return;
         setLists(listRows);
         setSpFolders(folderRows);
-        onFolders?.(folderRows);
+        onFolders?.(folderRows, listRows);
       })
       .catch(err => { if (!cancelled) { setItemsError(err.message || 'Failed to load files'); setLists([]); setSpFolders([]); } })
       .finally(() => { if (!cancelled) setItemsLoading(false); });
@@ -3488,7 +3495,7 @@ function SharePointView({
   }, [view, latestId, onFolders]);
 
   // Reset drill-down path whenever the snapshot changes.
-  useEffect(() => { setSpPath([]); }, [latestId]);
+  useEffect(() => { setSpSite(null); setSpPath([]); }, [latestId]);
 
   // SharePoint breadcrumb navigation (`spPath`) is local state and
   // bypasses the parent's selectedFolder-based clear. Drop the parent's
@@ -3501,29 +3508,17 @@ function SharePointView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spPath]);
 
-  // Derive the site_label prefix ("Communication site/lists") from the list rows (or any folder).
-  // Needed because folder_path is ABSOLUTE and we strip it to site-relative for navigation.
-  const spPrefix = useMemo(() => {
-    const marker = '/lists';
-    for (const fp of [...lists.map(l => l.folderPath || ''), ...spFolders.map(f => f.path)]) {
-      const idx = fp.indexOf(marker);
-      if (idx >= 0) return fp.slice(0, idx + marker.length);
-    }
-    return '';
-  }, [lists, spFolders]);
+  // The sites of the backup, and the "{site_label}/lists" prefix of the open one. folder_path is ABSOLUTE:
+  // we strip that prefix for navigation.
+  const tree = useMemo(() => siteTree(lists, spFolders, { id: siteId, name: siteName }), [lists, spFolders, siteId, siteName]);
+  const spPrefix = tree.prefix(spSite);
 
-  const currentListRow = spPath.length > 0
-    ? lists.find(it => String(it.name || '').trim() === spPath[0])
-    : null;
+  const currentListRow = spPath.length > 0 ? tree.listRow(spSite, spPath[0]) : null;
   const currentTemplate = normalizeTemplate((currentListRow?.metadata || {}).template);
   // Catalogs and curated lists (Tasks / Events / …) render FLAT: every row under the list, no folders.
   const listIsCatalog = spPath.length > 0
     && (Boolean(currentListRow?.metadata?.is_catalog) || Boolean(CATALOG_COLUMNS[currentTemplate]));
   const currentPrefix = spPrefix + (spPath.length ? '/' + spPath.join('/') : '');
-
-  // Item count under a folder, its subfolders included (the server's per-folder counts, rolled up).
-  const countUnder = useCallback((path: string) => spFolders.reduce(
-    (n, f) => n + (isCovered(f.path, [path]) ? f.count ?? 0 : 0), 0), [spFolders]);
 
   // The open folder's rows, page by page (catalogs: every row under the list).
   useEffect(() => {
@@ -3555,31 +3550,23 @@ function SharePointView({
       .finally(() => setMoreLoading(false));
   };
 
-  // What shows at the current level: at the root each library/list is a folder row (from its
-  // SHAREPOINT_LIST row, with its Modified date); inside, the subfolders come from the folder counts.
-  const { displayRows, displayFolders, folderMeta } = useMemo(() => {
-    const meta: Record<string, { lastModified?: string; source?: 'list' | 'derived' }> = {};
-    if (spPath.length === 0) {
-      const names = new Set<string>();
-      for (const it of lists) {
-        const listName = String(it.name || '').trim();
-        if (!listName || !(it.folderPath || '').startsWith(spPrefix)) continue;
-        names.add(listName);
-        const ed = it.metadata || {};
-        meta[listName] = { lastModified: ed.last_modified || (ed.raw && ed.raw.lastModifiedDateTime) || it.createdAt || undefined, source: 'list' };
-      }
-      return { displayRows: [] as SnapshotItemDetail[], displayFolders: Array.from(names).sort((a, b) => a.localeCompare(b)), folderMeta: meta };
-    }
+  // What shows at the current level: at the root of a site its subsites and libraries/lists are folder rows
+  // (a list with its Modified date); inside a list, the subfolders come from the folder counts.
+  const displayRows = spPath.length === 0 ? NO_ROWS : items;
+  const displayFolders = useMemo((): SiteNode[] => {
+    if (spPath.length === 0) return tree.nodes(spSite);
+    if (listIsCatalog) return [];
     const subs = new Set<string>();
-    if (!listIsCatalog) {
-      for (const f of spFolders) {
-        if (!f.path.startsWith(currentPrefix + '/')) continue;
-        const seg = f.path.slice(currentPrefix.length + 1).split('/')[0];
-        if (seg) subs.add(seg);
-      }
+    for (const f of spFolders) {
+      if (!f.path.startsWith(currentPrefix + '/')) continue;
+      const seg = f.path.slice(currentPrefix.length + 1).split('/')[0];
+      if (seg) subs.add(seg);
     }
-    return { displayRows: items, displayFolders: Array.from(subs).sort((a, b) => a.localeCompare(b)), folderMeta: meta };
-  }, [lists, spFolders, items, spPrefix, spPath, currentPrefix, listIsCatalog]);
+    return Array.from(subs).sort((a, b) => a.localeCompare(b))
+      .map(name => ({ name, paths: [`${currentPrefix}/${name}`], count: tree.under(`${currentPrefix}/${name}`) }));
+  }, [tree, spFolders, spSite, spPath, currentPrefix, listIsCatalog]);
+  const subsiteCount = displayFolders.filter(f => f.site).length;
+  const folderCountHere = displayFolders.length - subsiteCount;
 
   // Subsites = live Graph lookup. Doesn't depend on snapshots.
   const [subsites, setSubsites] = useState<any[]>([]);
@@ -3596,15 +3583,18 @@ function SharePointView({
   }, [view, resourceId]);
 
   // Header box = the open level as a whole: inside a folder it ticks that folder's path (all of it, every
-  // page and subfolder); at the root it ticks every library. Never just the loaded rows.
+  // page and subfolder); at the root it ticks every library and subsite. Never just the loaded rows.
   const ticked = siteSelection?.ticked ?? NO_FOLDERS;
-  const levelPaths = spPath.length === 0 ? displayFolders.map(name => `${spPrefix}/${name}`) : [currentPrefix];
+  const levelPaths = spPath.length === 0 ? displayFolders.flatMap(f => f.paths) : [currentPrefix];
   const allChecked = levelPaths.length > 0 && levelPaths.every(path => isCovered(path, ticked));
+  const tickPaths = (paths: string[], checked: boolean) => {
+    for (const path of paths) if (isCovered(path, ticked) !== checked) siteSelection?.onTick(path);
+  };
   const toggleLevel = (checked: boolean) => {
     if (!siteSelection) { onSelectAll(displayRows.map(i => i.id), checked); return; }
-    for (const path of levelPaths) if (isCovered(path, ticked) !== checked) siteSelection.onTick(path);
+    tickPaths(levelPaths, checked);
   };
-  const levelCount = spPath.length === 0 ? levelPaths.reduce((n, p) => n + countUnder(p), 0) : countUnder(currentPrefix) || rowsTotal;
+  const levelCount = spPath.length === 0 ? displayFolders.reduce((n, f) => n + f.count, 0) : tree.under(currentPrefix) || rowsTotal;
 
   // Pick the column grid for the current folder:
   //   1. If the current list's template has a curated CATALOG_COLUMNS
@@ -3627,11 +3617,10 @@ function SharePointView({
   const siteOrigin = useMemo(() => {
     const webUrlOf = (it: SnapshotItemDetail | undefined) => it?.metadata?.web_url as string | undefined;
     // The open list's webUrl, else any list's — they all share the host.
-    const webUrl = (spPath.length > 0 ? webUrlOf(lists.find(it => String(it.name || '').trim() === spPath[0])) : undefined)
-      ?? webUrlOf(lists.find(it => webUrlOf(it)));
+    const webUrl = currentListRow?.metadata?.web_url ?? webUrlOf(lists.find(it => webUrlOf(it)));
     if (!webUrl) return '';
     try { return new URL(webUrl).origin; } catch { return ''; }
-  }, [lists, spPath]);
+  }, [lists, currentListRow]);
 
   // Turn a possibly-server-relative value into a full URL. Returns null
   // when we can't build one (no hostname, empty value, not a URL shape).
@@ -3670,9 +3659,19 @@ function SharePointView({
               <span className="od-breadcrumb">
                 <button
                   className="od-breadcrumb-link"
-                  onClick={() => setSpPath([])}
-                  disabled={spPath.length === 0}
+                  onClick={() => openAt(null, [])}
+                  disabled={spSite === null && spPath.length === 0}
                 >Site content</button>
+                {tree.trail(spSite).map(({ site, name }) => (
+                  <span key={`site-${site}`}>
+                    <span className="od-breadcrumb-sep"> / </span>
+                    <button
+                      className="od-breadcrumb-link"
+                      onClick={() => openAt(site, [])}
+                      disabled={site === spSite && spPath.length === 0}
+                    >{name}</button>
+                  </span>
+                ))}
                 {spPath.map((seg, i) => (
                   <span key={i}>
                     <span className="od-breadcrumb-sep"> / </span>
@@ -3686,7 +3685,7 @@ function SharePointView({
               </span>
               <span className="od-count">
                 {(displayFolders.length + rowsTotal) > 0
-                  ? `${displayFolders.length} folder${displayFolders.length === 1 ? '' : 's'}, ${rowsTotal.toLocaleString()} item${rowsTotal === 1 ? '' : 's'}`
+                  ? `${subsiteCount ? `${subsiteCount.toLocaleString()} subsite${subsiteCount === 1 ? '' : 's'}, ` : ''}${folderCountHere} folder${folderCountHere === 1 ? '' : 's'}, ${rowsTotal.toLocaleString()} item${rowsTotal === 1 ? '' : 's'}`
                   : ''}
               </span>
             </div>
@@ -3731,21 +3730,18 @@ function SharePointView({
                     )}
                   </div>
                   <div className="od-table-body">
-                    {displayFolders.map((seg) => {
-                      const m = folderMeta[seg];
-                      const lastMod = m?.lastModified
-                        ? fmtLocalDate(m.lastModified, { month: 'short', day: 'numeric', year: 'numeric' })
+                    {displayFolders.map(({ name: seg, site, paths, count: folderCount, lastModified }) => {
+                      const lastMod = lastModified
+                        ? fmtLocalDate(lastModified, { month: 'short', day: 'numeric', year: 'numeric' })
                         : '—';
                       // Folder select = its PATH (every item at or under it, server-expanded on
                       // restore / download); the count is the server's, rolled up.
-                      const folderPrefix = spPrefix + '/' + [...spPath, seg].join('/');
-                      const folderCount = countUnder(folderPrefix);
-                      const folderChecked = isCovered(folderPrefix, ticked);
+                      const folderChecked = paths.every(path => isCovered(path, ticked));
                       return (
                       <div
-                        key={`folder-${seg}`}
+                        key={site ? `site-${site}` : `folder-${seg}`}
                         className={`od-row od-row-folder ${folderChecked ? 'selected' : ''}`}
-                        onClick={() => setSpPath([...spPath, seg])}
+                        onClick={() => (site ? openAt(site, []) : setSpPath([...spPath, seg]))}
                         style={{ cursor: 'pointer' }}
                       >
                         <div className="od-td od-td-check" onClick={e => e.stopPropagation()}>
@@ -3753,15 +3749,16 @@ function SharePointView({
                             type="checkbox"
                             checked={folderChecked}
                             disabled={folderCount === 0 || !siteSelection}
-                            onChange={() => siteSelection?.onTick(folderPrefix)}
+                            onChange={() => tickPaths(paths, !folderChecked)}
                             title={folderCount === 0
-                              ? 'No selectable files in this folder'
-                              : `Select all ${folderCount.toLocaleString()} items in this folder, subfolders included`}
+                              ? `No selectable files in this ${site ? 'subsite' : 'folder'}`
+                              : `Select all ${folderCount.toLocaleString()} items in this ${site ? 'subsite, its own subsites' : 'folder, subfolders'} included`}
                           />
                         </div>
                         <div className="od-td od-td-name" title={seg}>
-                          <span className="od-row-icon" aria-hidden>{FolderIcon}</span>
+                          <span className="od-row-icon" aria-hidden>{site ? <SubsitesIcon /> : FolderIcon}</span>
                           <span className="od-row-name">{seg}</span>
+                          {site && <span className="od-row-tag">subsite</span>}
                         </div>
                         {isCatalogView ? (
                           catalogColumns!.map(col => (
@@ -6936,6 +6933,7 @@ export default function Recovery() {
   // SharePoint site / group Files view: ticked folder paths and the site's folder counts.
   const [siteFolderSelected, setSiteFolderSelected] = useState<Set<string>>(new Set());
   const [siteFolders, setSiteFolders] = useState<SnapshotFolder[]>([]);
+  const [siteLists, setSiteLists] = useState<SnapshotItemDetail[]>([]);
 
   // Merge current searchParams with a partial patch and push a new history
   // entry so the browser back/forward buttons walk back/forward through state
@@ -8190,12 +8188,15 @@ export default function Recovery() {
     const add = rows.filter(r => isCovered(r.folderPath || '', ticked) && !excluded.has(r.id)).map(r => r.id);
     if (add.length) setSelectedItems(prev => new Set([...prev, ...add]));
   }, []);
+  const onSiteFolders = useCallback((folders: SnapshotFolder[], lists: SnapshotItemDetail[]) => {
+    setSiteFolders(folders); setSiteLists(lists);
+  }, []);
   const siteSelection = useMemo<SiteSelection>(() => ({
     ticked: siteFolderSelected,
     onTick: (path: string) => toggleFolderTick(path, siteFolderSelected, setSiteFolderSelected),
     onRows: onSiteRows,
-    onFolders: setSiteFolders,
-  }), [siteFolderSelected, toggleFolderTick, onSiteRows]);
+    onFolders: onSiteFolders,
+  }), [siteFolderSelected, toggleFolderTick, onSiteRows, onSiteFolders]);
   // Its "clear" (drill in / out) also drops the folder ticks.
   const clearSiteSelection = useCallback((ids: string[], checked: boolean) => {
     setSelectedItems(checked ? new Set(ids) : new Set());
@@ -8284,7 +8285,8 @@ export default function Recovery() {
       setRestoreModalOpen(true);
       return;
     }
-    if (selectedItems.size === 0) return;
+    // A ticked site folder is a selection although none of its rows were loaded.
+    if (selectedItems.size === 0 && selectionScope.count === 0) return;
     setRestoreModalOpen(true);
   };
   const [azureDbRecoverOpen, setAzureDbRecoverOpen] = useState(false);
@@ -8471,6 +8473,8 @@ export default function Recovery() {
             <div className="three-panel-layout od-layout-mode">
               <SharePointView
                 resourceId={selectedResource.id}
+                siteId={selectedResource.external_id}
+                siteName={selectedResource.name}
                 snapshots={snapshots}
                 selectedItems={selectedItems}
                 onToggleItem={toggleSelectItem}
@@ -9913,6 +9917,12 @@ export default function Recovery() {
         // un-tick — the resolver subtracts exclusions from the union, so
         // an id in both lists would be dropped).
         const folderExclusions = selectionScope.excludedItemIds.filter(id => !selectedItems.has(id));
+        // A ticked subsite's path also holds the rows of its lists themselves: never items to restore.
+        // ponytail: past the body limit (~700 subsites ticked at once) the rest is reported as not restored;
+        // the restore worker skipping SHAREPOINT_LIST rows, as the export does, would end this list.
+        if (siteFolderSelected.size > 0) {
+          folderExclusions.push(...containerIds(siteLists, selectionScope.folderPaths).slice(0, MAX_ENUMERATED_ITEM_IDS));
+        }
         // Restore / download read the open tab's OWN backup (Mail, Contacts, Calendar, Archive… are
         // separate child resources of a user), as the Online Archive always did. selectedSnapshotId can be
         // a sibling's (Adele's view sat on her Calendar backup while Mail was still running), and the

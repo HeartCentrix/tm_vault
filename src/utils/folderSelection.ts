@@ -3,9 +3,18 @@
 // browser or back as ids. Only rows picked one by one are ids; rows unticked inside a ticked folder are
 // exclusions. The count comes from the folder counts the server already returns.
 
+const MANY = 8; // fewer ticks than this are quicker compared one by one
+
 /** `path` is the folder or under it (`/A` covers `/A/B`, never `/A-2`). */
 export function isCovered(path: string | undefined, ticked: Iterable<string>): boolean {
   if (path === undefined) return false;
+  if (ticked instanceof Set && ticked.size > MANY) { // look the path and its parents up, not every tick
+    if (ticked.has(path)) return true;
+    for (let i = path.lastIndexOf('/'); i >= 0; i = i ? path.lastIndexOf('/', i - 1) : -1) {
+      if (ticked.has(path.slice(0, i)) || ticked.has(path.slice(0, i + 1))) return true;
+    }
+    return false;
+  }
   for (const t of ticked) {
     if (path === t || path.startsWith(t.replace(/\/+$/, '') + '/')) return true;
   }
@@ -31,10 +40,11 @@ export function folderScope(args: {
   const ticked = [...args.ticked];
   // A folder ticked inside another ticked folder adds nothing.
   const roots = ticked.filter(t => !ticked.some(o => o !== t && isCovered(t, [o])));
-  const covered = (id: string) => isCovered(args.folderOf(id), roots);
+  const inRoots = new Set(roots);
+  const covered = (id: string) => isCovered(args.folderOf(id), inRoots);
   const itemIds = [...args.selectedIds].filter(id => !covered(id));
   const excludedItemIds = [...args.excluded].filter(covered);
-  const inFolders = args.folders.reduce((n, f) => n + (isCovered(f.path, roots) ? f.count ?? 0 : 0), 0);
+  const inFolders = args.folders.reduce((n, f) => n + (isCovered(f.path, inRoots) ? f.count ?? 0 : 0), 0);
   return { folderPaths: roots, itemIds, excludedItemIds, count: inFolders + itemIds.length - excludedItemIds.length };
 }
 
