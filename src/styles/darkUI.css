@@ -1919,6 +1919,11 @@ html[data-theme="dark"],
 [data-theme="dark"] .mail-layout-mode .panel-right .preview-meta-row .label {
   color: #4b5563 !important;
 }
+/* Plain buttons (Retry …) too: the general dark button is dark, under black text. */
+[data-theme="dark"] .mail-layout-mode .panel-right button {
+  background: #efe6cd;
+  border-color: #8a7f5f;
+}
 /* Attachment chips read as soft beige cards on the cream sheet. */
 [data-theme="dark"] .mail-layout-mode .panel-right .email-ol-attach-chip {
   background: #efe6cd !important;
