@@ -87,7 +87,7 @@
 
 /* Resource List Panel */
 .resource-list-panel {
-  width: 300px;
+  width: clamp(256px, 20vw, 300px);
   border-right: 1px solid #e2e8f0;
   background: #f8fafc;
   display: flex;
@@ -1934,6 +1934,16 @@ a.email-ol-attach-chip.email-ol-attach-link:hover {
   text-overflow: ellipsis;
 }
 
+
+/* Beside a preview the folders and the list give way, so an opened item stays
+   readable on a laptop. From about 1560 px on everything has its full width. */
+.three-panel-layout:has(.panel-right) .panel-left { flex-shrink: 1; min-width: 160px; }
+.three-panel-layout:has(.panel-right) .panel-middle { flex-shrink: 1; min-width: 200px; }
+.three-panel-layout:has(.panel-right) .panel-right { flex: 1 0 380px; }
+@media (max-width: 1560px) {
+  /* In a narrow column a count that stays at the edge would cover the folder's name. */
+  .three-panel-layout:has(.panel-right) .folder-list--tree .folder-count { position: static; }
+}
 
 /* Expand middle panel when right panel is hidden (e.g. Teams chat, Contacts
    on no-preview tabs). Lifts the 360px width cap so the message list can
