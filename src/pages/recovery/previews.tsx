@@ -12,6 +12,7 @@ import {
   type SystemEvent,
 } from '../../services/snapshotTypes';
 import { graphDueDate } from '../../services/snapshotValues';
+import { archiveState } from '../../utils/archiveItem';
 import { cardText } from '../../utils/cardText';
 import { fmtLocal, parseAsUtc, fmtLocalDate } from '../../utils/datetime';
 import { CardBoxes } from './cardBox';
@@ -1699,13 +1700,13 @@ export function EmailItemRow({ item, selected, checked, onSelect, onCheck }: {
   const raw = item.metadata?.raw || {};
   const from = raw.from?.emailAddress || {};
   // Archive items are opaque until enrichment stages them → no subject/sender
-  // yet. Show the friendly kind + a "processing" pill until enrich_status flips.
-  const archiveProcessing = item.itemType === 'ARCHIVE_ITEM'
-    && item.metadata?.enrich_status !== 'enriched';
+  // yet. Show the friendly kind + a pill: still "processing", or no preview.
+  const archive = archiveState(item);
+  const archiveUnread = archive === 'converting' || archive === 'failed';
   const sender = from.name || from.address || item.from
-    || (archiveProcessing ? 'Online Archive' : item.name) || '(Unknown)';
+    || (archiveUnread ? 'Online Archive' : item.name) || '(Unknown)';
   const subject = raw.subject || item.subject || item.name
-    || (archiveProcessing ? 'Archived item' : '(No subject)');
+    || (archiveUnread ? 'Archived item' : '(No subject)');
   const preview = raw.bodyPreview || item.preview || '';
   const sentAt = raw.sentDateTime || raw.receivedDateTime || item.date;
   const dateStr = sentAt
@@ -1722,7 +1723,7 @@ export function EmailItemRow({ item, selected, checked, onSelect, onCheck }: {
         </div>
         <div className="email-item-subject">
           {subject}
-          {archiveProcessing && <ArchiveProcessingPill />}
+          {archiveUnread && <ArchivePill failed={archive === 'failed'} />}
         </div>
         {preview && <div className="email-item-preview">{preview}</div>}
       </div>
@@ -1730,24 +1731,26 @@ export function EmailItemRow({ item, selected, checked, onSelect, onCheck }: {
   );
 }
 
-// Small "processing" pill shown on archive rows whose opaque blob hasn't been
-// staged into previewable JSON yet. The item is fully backed up and
-// restorable/exportable now — only the in-browser preview is still building.
-function ArchiveProcessingPill() {
+// Small pill on archive rows whose opaque blob hasn't been staged into previewable
+// JSON yet ("Processing"), or never can be ("No preview"). The item is fully backed
+// up and restorable either way.
+function ArchivePill({ failed }: { failed: boolean }) {
   return (
     <span
       className="archive-processing-pill"
       role="note"
       tabIndex={0}
-      aria-label="Preview processing — this archived item is backed up; its preview is still being prepared"
-      data-tooltip="Backed up & restorable now — building a readable preview. Refresh in a moment."
+      aria-label={failed ? 'No preview — this archived item is backed up and can be restored; it cannot be shown here'
+        : 'Preview processing — this archived item is backed up; its preview is still being prepared'}
+      data-tooltip={failed ? 'This archived item is backed up and can be restored; it cannot be shown here'
+        : 'Backed up & restorable now — building a readable preview. It appears here by itself.'}
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
-        <path d="M12 7v5l3 2" />
+        <path d={failed ? 'M8 12h8' : 'M12 7v5l3 2'} />
       </svg>
-      Processing
+      {failed ? 'No preview' : 'Processing'}
     </span>
   );
 }
@@ -1770,11 +1773,23 @@ function ArchiveProcessingPreview({ item }: { item: RecoveryItem }) {
       <p className="archive-processing-body">
         This {kind.toLowerCase()} from the Online Archive is <strong>fully backed up</strong>.
         We&rsquo;re converting it into a readable preview in the background — this
-        usually takes a moment. Reopen it shortly to read it here.
+        usually takes a moment. It then opens here by itself.
       </p>
       <p className="archive-processing-hint">
         You can <strong>restore</strong> or <strong>export</strong> it right now — those
         don&rsquo;t wait for the preview.
+      </p>
+    </div>
+  );
+}
+
+function ArchiveNoPreview() {
+  return (
+    <div className="archive-processing-preview">
+      <h3 className="archive-processing-title">No preview available</h3>
+      <p className="archive-processing-body">
+        This item from the Online Archive is fully backed up and can be restored. Its format
+        cannot be shown here or exported as a mail.
       </p>
     </div>
   );
@@ -1792,11 +1807,12 @@ export function ItemPreview({ item }: { item: RecoveryItem }) {
 
   // Exchange Online Archive — enriched items ARE Graph email JSON in
   // metadata.raw, so they render through the same EmailPreview as primary mail.
-  // Un-enriched items show the processing state (backed up + restorable now).
-  if (type === 'ARCHIVE_ITEM')
-    return item.metadata?.enrich_status === 'enriched'
-      ? <EmailPreview item={item} />
-      : <ArchiveProcessingPreview item={item} />;
+  // Un-enriched items show the processing state (backed up + restorable now);
+  // 'failed' ones say that there is no preview.
+  const archive = archiveState(item);
+  if (archive === 'enriched') return <EmailPreview item={item} />;
+  if (archive === 'failed') return <ArchiveNoPreview />;
+  if (archive) return <ArchiveProcessingPreview item={item} />;
 
   // OneNote
   if (type === 'ONENOTE_PAGE' || type === 'ONENOTE_PAGE_CONTENT'

@@ -6,7 +6,7 @@ import { baseURL } from './e2e/origin';
 export default defineConfig({
   testDir: './e2e',
   testMatch: [
-    'accessibility', 'activity-polling', 'callbacks', 'chat-cards', 'chat-export', 'chat-presentation',
+    'accessibility', 'activity-polling', 'archive-preview', 'callbacks', 'chat-cards', 'chat-export', 'chat-presentation',
     'dashboard-size', 'download', 'notifications', 'planner-todo', 'protection-assignments', 'recovery-row', 'recovery-toolbar',
     'responsive', 'restore-history', 'search-redirect', 'secret-deletion', 'site-subsites', 'theme',
   ].map(name => `**/${name}.spec.ts`),

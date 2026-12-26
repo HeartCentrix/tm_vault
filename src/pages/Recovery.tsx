@@ -11,6 +11,7 @@ import { FolderGlyph } from '../components/FolderGlyph';
 import RecoveryToolbar from '../components/RecoveryToolbar';
 import { RestoreModal } from '../components/RestoreModal';
 import { API } from '../config/api';
+import { useArchiveUpdates } from '../hooks/useArchiveUpdates';
 import { usePowerBiPoint, canRestoreArtifact } from '../hooks/usePowerBiPoint';
 import { useRecoverySearch, RecoverySearch } from '../hooks/useRecoverySearch';
 import { useRequest } from '../hooks/useRequest';
@@ -24,6 +25,7 @@ import {
   type CalendarSelectionScope,
   CONTENT_TAB_LABELS,
 } from '../services/snapshot';
+import { archiveState } from '../utils/archiveItem';
 import { initialChatSelection } from '../utils/chatSelection';
 import { parseAsUtc, fmtLocalDate, fmtLocalTime } from '../utils/datetime';
 import { folderLabel } from '../utils/display';
@@ -1385,9 +1387,16 @@ export default function Recovery() {
   const [inlineDownloadRunning, setInlineDownloadRunning] = useState(false);
   const [inlineDownloadError, setInlineDownloadError] = useState<string | null>(null);
 
+  useArchiveUpdates(recoveryItems, selectedItem?.id, done => {
+    setRecoveryItems(prev => prev.map(row => done.get(row.id) ?? row));
+    setSelectedItem(prev => (prev && done.get(prev.id)) ?? prev);
+  });
+
   const handleItemSelect = async (item: RecoveryItem) => {
     setSelectedItem(item);
     const raw = item.metadata?.raw;
+    // An archive item that is not converted has nothing to fetch: its content is the stored original.
+    if (item.itemType === 'ARCHIVE_ITEM' && archiveState(item) !== 'enriched') return;
     if (!raw || Object.keys(raw).length === 0) {
       try {
         const result = await SnapshotService.getItemContent(selectedSnapshotId, item.id);
