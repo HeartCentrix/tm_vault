@@ -2294,7 +2294,7 @@ export function ExchangeArchiveSection() {
         <li>
           <strong>Backup unit = the opaque <code>exportItems</code> blob,
           stored 1:1.</strong> Each item is captured as Microsoft's opaque MAPI
-          FastTransfer stream and stored verbatim — <em>never parsed</em>. This
+          FastTransfer stream and stored verbatim — <em>never changed</em>. This
           is the only representation that round-trips losslessly (HTML bodies +
           attachments live in separate MAPI properties, and Exchange-origin
           items have no MIME at all).
@@ -2305,8 +2305,8 @@ export function ExchangeArchiveSection() {
           mailbox.
         </li>
         <li>
-          <strong>Export to EML / MBOX / PST</strong> is a separate
-          restore-to-staging step, not a parse of the stored blob.
+          <strong>Preview and export (EML / MBOX / PST)</strong> are read from
+          the stored backup itself. Nothing is copied into the user's mailbox.
         </li>
         <li>
           <strong>Incremental</strong> backups diff on each item's{' '}
@@ -2355,8 +2355,9 @@ export function ExchangeArchiveSection() {
             <td><code>Mail.ReadWrite</code></td>
             <td>already held</td>
             <td>
-              Staging read-back + temp-folder cleanup during preview/export.
-              Already held by the primary-mail workload.
+              Creates the folder in the user's mailbox that archive items are
+              restored into. Not used for preview or export. Already held by the
+              primary-mail workload.
             </td>
           </tr>
         </tbody>
@@ -2380,47 +2381,44 @@ export function ExchangeArchiveSection() {
         reference pages now exist — worth testing).
       </Callout>
 
-      <Callout kind="tip" title="No staging mailbox to provision">
-        Preview enrichment and EML/MBOX/PST export stage data into a{' '}
-        <strong>temp folder inside the user's own primary mailbox</strong>,
-        then delete it when done — so there is <em>no separate staging
-        mailbox</em> to create or license. This reuses the existing
-        <code> Mail.ReadWrite</code> permission the primary-mail workload
-        already has.
+      <Callout kind="tip" title="Preview and export never touch a mailbox">
+        Previews and EML/MBOX/PST exports are made from the stored backup only.
+        There is no staging mailbox and no temporary folder.
       </Callout>
 
-      <h4>2 · The enrichment service (new)</h4>
+      <h4>2 · The enrichment service</h4>
       <p>
-        Because the stored blob is opaque, the Recovery UI cannot render an
-        archive item's subject/body/attachments directly. A new worker,{' '}
-        <strong><code>enrichment-worker</code></strong>, turns the opaque blob
-        into readable Graph JSON on demand:
+        The stored blob is opaque, so an archive item's subject, body and
+        attachments have to be read out of it before the Recovery page can show
+        them. <strong><code>enrichment-worker</code></strong> does that. It
+        reads the stored blobs and has no connection to Microsoft:
       </p>
       <ul>
         <li>
-          It consumes the <code>enrich.priority</code> queue. When a user opens
-          an un-enriched archive item, snapshot-service publishes an enrich
-          message and the worker stages that item (import into a temp folder of
-          the user's primary mailbox → read it back as Graph JSON → clean up →
-          store the readable preview).
+          When somebody opens an archive, snapshot-service sends the items on
+          that page to the <code>enrich.priority</code> queue. The worker
+          converts those first, then the rest of the same backup. Items show
+          “Processing” until then; the open page updates by itself.
         </li>
         <li>
-          A background <strong>bulk loop</strong> also enriches pending items
-          proactively so previews are warm before the user clicks
-          (controlled by the <code>ENRICH_BULK_*</code> vars below).
+          Nothing runs in advance: an archive nobody opens is not converted. An
+          export converts what it needs on its own.
         </li>
         <li>
-          The original restore-grade blob is <em>never</em> modified — enrichment
-          only produces a read-time convenience copy.
+          An item that cannot be read shows “No preview”. It is still fully
+          backed up and can be restored; an export names it as failed.
+        </li>
+        <li>
+          The original restore-grade blob is <em>never</em> modified. The
+          readable copy and its attachments are stored beside it.
         </li>
       </ul>
-      <Callout kind="warn" title="Deploy the new service">
-        <code>enrichment-worker</code> is a <strong>new deployable service</strong>
-        (<code>workers/enrichment-worker/</code>, its own Dockerfile). It must be
-        deployed alongside the existing workers and share the same database,
-        message-bus, storage, and Graph-app environment. Without it, archive
-        items back up and restore correctly but show a “processing” state in the
-        Recovery preview instead of readable content.
+      <Callout kind="warn" title="Deploy this service">
+        <code>enrichment-worker</code>{' '}
+        (<code>workers/enrichment-worker/</code>, its own Dockerfile) runs
+        alongside the existing workers with the same database, message-bus and
+        storage settings. Without it, archive items back up, restore and export
+        correctly but stay on “Processing” in the Recovery preview.
       </Callout>
 
       <h4>3 · Environment variables</h4>
@@ -2449,11 +2447,11 @@ export function ExchangeArchiveSection() {
         </tbody>
       </table>
 
-      <h5>Restore / staging &amp; PST export</h5>
+      <h5>Restore &amp; PST export</h5>
       <table>
         <thead><tr><th>Variable</th><th>Default</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td><code>ARCHIVE_STAGE_FOLDER_RESOLVE_ATTEMPTS</code></td><td><code>8</code></td><td>Retries to resolve the staged temp folder after an import (Exchange indexes it asynchronously).</td></tr>
+          <tr><td><code>ARCHIVE_STAGE_FOLDER_RESOLVE_ATTEMPTS</code></td><td><code>8</code></td><td>Retries to find the new restore folder in the user's mailbox (Exchange lists it with a delay).</td></tr>
           <tr><td><code>ARCHIVE_STAGE_FOLDER_RESOLVE_DELAY_S</code></td><td><code>2.0</code></td><td>Delay (seconds) between those resolve retries.</td></tr>
           <tr><td><code>ARCHIVE_PST_ROOT_FOLDER</code></td><td><code>Online Archive (Recovered)</code></td><td>Root folder name used when exporting archive items to PST.</td></tr>
         </tbody>
@@ -2463,11 +2461,7 @@ export function ExchangeArchiveSection() {
       <table>
         <thead><tr><th>Variable</th><th>Default</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td><code>ARCHIVE_ENRICH_BATCH</code></td><td><code>50</code></td><td>Items enriched per on-demand enrichment batch.</td></tr>
-          <tr><td><code>ENRICH_BULK_ENABLED</code></td><td><code>true</code></td><td>Enable the background bulk-enrichment loop (proactive previews).</td></tr>
-          <tr><td><code>ENRICH_BULK_INTERVAL_S</code></td><td><code>300</code></td><td>How often (seconds) the bulk loop runs.</td></tr>
-          <tr><td><code>ENRICH_BULK_CONCURRENCY</code></td><td><code>4</code></td><td>Parallel enrichment workers inside the bulk loop.</td></tr>
-          <tr><td><code>ENRICH_BULK_BATCH_LIMIT</code></td><td><code>50</code></td><td>Max items processed per bulk-loop pass.</td></tr>
+          <tr><td><code>ARCHIVE_ENRICH_NUDGE_ENABLED</code></td><td><code>true</code></td><td>Opening an archive asks for its previews. Set <code>false</code> where no <code>enrichment-worker</code> runs, otherwise the queue only grows.</td></tr>
         </tbody>
       </table>
 
@@ -2483,11 +2477,11 @@ export function ExchangeArchiveSection() {
       <h4>4 · Setup checklist</h4>
       <ol>
         <li>Add <code>MailboxItem.ImportExport.All</code> (application — note the <code>.All</code> suffix) to every Entra app registration and grant tenant admin consent. (<code>User.Read.All</code> and <code>Mail.ReadWrite</code> are already consented.)</li>
-        <li>Deploy the new <code>enrichment-worker</code> service with the shared DB / message-bus / storage / Graph-app environment.</li>
+        <li>Deploy the <code>enrichment-worker</code> service with the shared DB / message-bus / storage environment.</li>
         <li>Ensure the message bus has the <code>enrich.priority</code> queue (declared automatically on worker start).</li>
         <li>Leave <code>ARCHIVE_BACKUP_ENABLED=true</code> and <code>ARCHIVE_GRAPH_VERSION=beta</code> (flip to <code>v1.0</code> when Microsoft GAs the archive API).</li>
         <li>Confirm users actually have an archive enabled (Exchange <em>In-Place Archive</em>); users without one are simply skipped.</li>
-        <li>Run one backup, then open an archive item in Recovery to confirm the preview enriches and a restore round-trips.</li>
+        <li>Run one backup, then open an archive item in Recovery to confirm that the preview appears and a restore round-trips.</li>
       </ol>
 
       <Callout kind="note" title="What the client sees">
