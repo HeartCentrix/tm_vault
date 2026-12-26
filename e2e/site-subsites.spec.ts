@@ -97,6 +97,7 @@ test('the subsites of a backup are on the page, at any depth, with their files',
 test('a ticked subsite restores all of it, nothing beside it', async ({ page }) => {
   const calls = await serve(page, nested);
   await page.goto(recovery);
+  await expect(folder(page, 'Finance')).toBeVisible();
   const before = calls.length;
   await folder(page, 'Projects').getByRole('checkbox').check();
   await expect(folder(page, 'Finance').getByRole('checkbox')).not.toBeChecked();
