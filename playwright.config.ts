@@ -7,7 +7,7 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: [
     'accessibility', 'activity-polling', 'archive-preview', 'callbacks', 'chat-cards', 'chat-export', 'chat-presentation',
-    'dark-buttons', 'dashboard-size', 'download', 'fonts', 'notifications', 'planner-todo', 'preview-width', 'protection-assignments', 'recovery-row', 'recovery-toolbar',
+    'dark-buttons', 'dashboard-size', 'download', 'fonts', 'notifications', 'planner-todo', 'preview-width', 'protection-assignments', 'recovery-header', 'recovery-row', 'recovery-toolbar',
     'responsive', 'restore-history', 'search-redirect', 'secret-deletion', 'site-subsites', 'theme',
   ].map(name => `**/${name}.spec.ts`),
   workers: 2,

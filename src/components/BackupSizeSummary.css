@@ -1,13 +1,12 @@
 .bss-root {
   display: grid;
-  grid-template-columns: minmax(160px, auto) minmax(220px, 1fr);
+  grid-template-columns: minmax(160px, auto) minmax(150px, 1fr);
   gap: 18px;
   align-items: center;
   padding: 10px 14px;
   background: #fff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
-  min-width: 420px;
 }
 
 .bss-totals {
@@ -64,7 +63,7 @@
 
 .bss-chart {
   height: 70px;
-  min-width: 220px;
+  min-width: 150px;
   position: relative; /* anchors the absolute-positioned tooltip */
 }
 
